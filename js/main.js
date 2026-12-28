@@ -3,7 +3,7 @@ let activeTarget = null;
 let survivalTick = 0;
 let netTick = 0;
 
-// Estado del joystick circular
+// Estado del joystick circular (táctil, ratón y S-Pen)
 const joy = { x: 0, y: 0, active: false };
 const joyBase = document.getElementById("joystick-base");
 const joyKnob = document.getElementById("joystick-knob");
@@ -25,24 +25,28 @@ function handleJoyMove(clientX, clientY) {
   joy.y = dy / maxR;
 }
 
-joyBase.addEventListener("touchstart", e => {
-  e.preventDefault();
-  joy.active = true;
-  handleJoyMove(e.touches[0].clientX, e.touches[0].clientY);
-});
-joyBase.addEventListener("touchmove", e => {
-  e.preventDefault();
-  if (!joy.active) return;
-  handleJoyMove(e.touches[0].clientX, e.touches[0].clientY);
-});
 const resetJoy = () => {
   joy.active = false;
   joy.x = 0;
   joy.y = 0;
   joyKnob.style.transform = `translate(0px, 0px)`;
 };
-joyBase.addEventListener("touchend", resetJoy);
-joyBase.addEventListener("touchcancel", resetJoy);
+
+joyBase.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  joy.active = true;
+  joyBase.setPointerCapture(e.pointerId);
+  handleJoyMove(e.clientX, e.clientY);
+});
+
+joyBase.addEventListener("pointermove", e => {
+  e.preventDefault();
+  if (!joy.active) return;
+  handleJoyMove(e.clientX, e.clientY);
+});
+
+joyBase.addEventListener("pointerup", resetJoy);
+joyBase.addEventListener("pointercancel", resetJoy);
 
 function updateHUD() {
   const p = state.player;
@@ -185,7 +189,7 @@ function openPlaceModal(id) {
       state.player.hunger = Math.max(0, state.player.hunger - 12);
       state.player.thirst = Math.max(0, state.player.thirst - 15);
       state.player.money += GAME_CONFIG.workPay;
-      state.player.xp += state.player.level === 5 ? 10 : 25; // Barrera más difícil en Nv.5
+      state.player.xp += state.player.level === 5 ? 10 : 25;
       if (state.player.xp >= 100) {
         state.player.xp = 0;
         state.player.level += 1;
@@ -292,14 +296,19 @@ function animate() {
 
   const target = state.inCar ? World3D.parkedCar : World3D.playerMesh;
   const speed = state.inCar ? 0.55 : (state.isRunning ? 0.26 : 0.14);
-  const moving = Math.hypot(joy.x, joy.y) > 0.08;
 
-  if (moving) {
-    target.position.x += joy.x * speed;
-    target.position.z += joy.y * speed;
-    // Girar al personaje hacia donde camina (y la cámara lo sigue detrás)
-    const targetAngle = Math.atan2(joy.x, joy.y);
-    target.rotation.y = targetAngle;
+  const movingForward = -joy.y;
+  const turnAmount = joy.x;
+  const moving = Math.abs(movingForward) > 0.1 || Math.abs(turnAmount) > 0.1;
+
+  if (Math.abs(turnAmount) > 0.08) {
+    target.rotation.y -= turnAmount * 0.055;
+  }
+
+  if (Math.abs(movingForward) > 0.08) {
+    const moveStep = movingForward * speed;
+    target.position.x += Math.sin(target.rotation.y) * moveStep;
+    target.position.z += Math.cos(target.rotation.y) * moveStep;
   }
 
   if (!state.inCar) World3D.animateWalk(moving, state.isRunning);
@@ -372,6 +381,24 @@ function animate() {
   World3D.updateCamera(target);
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
+
+// Girar la cámara deslizando en el lado derecho de la pantalla
+let camDrag = false;
+let lastCamX = 0;
+const gameContainer = document.getElementById("game-container");
+
+gameContainer.addEventListener("pointerdown", e => {
+  camDrag = true;
+  lastCamX = e.clientX;
+});
+gameContainer.addEventListener("pointermove", e => {
+  if (!camDrag || !state.started) return;
+  const dx = e.clientX - lastCamX;
+  lastCamX = e.clientX;
+  World3D.camYawOffset -= dx * 0.008;
+});
+gameContainer.addEventListener("pointerup", () => { camDrag = false; });
+gameContainer.addEventListener("pointercancel", () => { camDrag = false; });
 
 NetSync.init();
 PhoneUI.init();
