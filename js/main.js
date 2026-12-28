@@ -1,12 +1,52 @@
 const actionBtn = document.getElementById("action-btn");
-const keys = { up: false, down: false, left: false, right: false };
 let activeTarget = null;
 let survivalTick = 0;
+let netTick = 0;
+
+// Estado del joystick circular
+const joy = { x: 0, y: 0, active: false };
+const joyBase = document.getElementById("joystick-base");
+const joyKnob = document.getElementById("joystick-knob");
+
+function handleJoyMove(clientX, clientY) {
+  const rect = joyBase.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const maxR = 38;
+  const d = Math.hypot(dx, dy);
+  if (d > maxR) {
+    dx = (dx / d) * maxR;
+    dy = (dy / d) * maxR;
+  }
+  joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  joy.x = dx / maxR;
+  joy.y = dy / maxR;
+}
+
+joyBase.addEventListener("touchstart", e => {
+  e.preventDefault();
+  joy.active = true;
+  handleJoyMove(e.touches[0].clientX, e.touches[0].clientY);
+});
+joyBase.addEventListener("touchmove", e => {
+  e.preventDefault();
+  if (!joy.active) return;
+  handleJoyMove(e.touches[0].clientX, e.touches[0].clientY);
+});
+const resetJoy = () => {
+  joy.active = false;
+  joy.x = 0;
+  joy.y = 0;
+  joyKnob.style.transform = `translate(0px, 0px)`;
+};
+joyBase.addEventListener("touchend", resetJoy);
+joyBase.addEventListener("touchcancel", resetJoy);
 
 function updateHUD() {
   const p = state.player;
-  document.getElementById("hud-city").textContent =
-    p.faction === "pueblo" ? "🟡 Pueblo" : "🔵 Orden";
+  document.getElementById("hud-city").textContent = p.faction === "pueblo" ? "🟡 Pueblo" : "🔵 Orden";
   document.getElementById("hud-level").textContent = p.level;
   document.getElementById("hud-money").textContent = p.money.toLocaleString("es-CO");
   document.getElementById("hud-power").textContent = p.power;
@@ -37,7 +77,7 @@ document.getElementById("start-game-btn").addEventListener("click", () => {
   const role = document.getElementById("reg-role").value;
 
   const p = state.player;
-  p.hp = 100; p.hunger = 100; p.thirst = 100; p.energy = 100;
+  p.hp = 100; p.hunger = 100; p.thirst = 100; p.energy = 100; p.xp = 0;
 
   if (role === "lider_pueblo") {
     p.name = GAME_CONFIG.factions.pueblo.leaderName;
@@ -64,18 +104,19 @@ document.getElementById("start-game-btn").addEventListener("click", () => {
   showToast(`Bienvenido a ${GAME_CONFIG.factions[p.faction].name}, ${p.name}`);
 });
 
-// Morir y empezar de cero
-document.getElementById("respawn-btn").addEventListener("click", () => {
-  location.reload();
+document.getElementById("respawn-btn").addEventListener("click", () => location.reload());
+
+// Correr
+document.getElementById("run-btn").addEventListener("click", (e) => {
+  state.isRunning = !state.isRunning;
+  e.target.textContent = state.isRunning ? "🏃" : "🚶";
+  showToast(state.isRunning ? "Corriendo (gasta más energía)" : "Caminando");
 });
 
-// D-Pad táctil
-document.querySelectorAll(".d-btn").forEach(btn => {
-  const dir = btn.dataset.dir;
-  btn.addEventListener("touchstart", e => { e.preventDefault(); keys[dir] = true; });
-  btn.addEventListener("touchend", e => { e.preventDefault(); keys[dir] = false; });
-  btn.addEventListener("mousedown", () => keys[dir] = true);
-  btn.addEventListener("mouseup", () => keys[dir] = false);
+// Cambiar cámara
+document.getElementById("cam-btn").addEventListener("click", () => {
+  state.cameraMode = (state.cameraMode + 1) % 3;
+  showToast(["Cámara Normal", "Cámara Aérea", "Cámara Cerca"][state.cameraMode]);
 });
 
 // Dormir en la calle
@@ -85,7 +126,7 @@ document.getElementById("sleep-street-btn").addEventListener("click", () => {
   p.hunger = Math.max(0, p.hunger - 25);
   p.thirst = Math.max(0, p.thirst - 30);
   p.hp = Math.max(0, p.hp - 15);
-  showToast("Dormiste en la calle: +Energía, pero amaneciste débil y con hambre/sed.");
+  showToast("Dormiste en la calle: amaneciste débil y con hambre/sed.");
   updateHUD();
 });
 
@@ -109,7 +150,7 @@ document.getElementById("send-chat-btn").addEventListener("click", () => {
   document.getElementById("chat-bar").classList.add("hidden");
 });
 
-// Modal de lugares
+// Modales de lugares
 function openPlaceModal(id) {
   const modal = document.getElementById("interaction-modal");
   const title = document.getElementById("modal-title");
@@ -133,17 +174,39 @@ function openPlaceModal(id) {
       });
       body.appendChild(row);
     });
+  } else if (id === "obra") {
+    title.textContent = "🧱 Obra en Construcción";
+    const row = document.createElement("div");
+    row.className = "shop-item";
+    row.innerHTML = `<span>Cargar bultos (+$${GAME_CONFIG.workPay.toLocaleString("es-CO")}, +XP, -Energía)</span><button>Trabajar</button>`;
+    row.querySelector("button").addEventListener("click", () => {
+      if (state.player.energy < 20) return showToast("Estás muy cansado para trabajar.");
+      state.player.energy -= 20;
+      state.player.hunger = Math.max(0, state.player.hunger - 12);
+      state.player.thirst = Math.max(0, state.player.thirst - 15);
+      state.player.money += GAME_CONFIG.workPay;
+      state.player.xp += state.player.level === 5 ? 10 : 25; // Barrera más difícil en Nv.5
+      if (state.player.xp >= 100) {
+        state.player.xp = 0;
+        state.player.level += 1;
+        showToast(`¡Subiste a Nivel ${state.player.level}!`);
+      } else {
+        showToast(`Trabajaste duro: +$${GAME_CONFIG.workPay.toLocaleString("es-CO")}`);
+      }
+      updateHUD();
+    });
+    body.appendChild(row);
   } else if (id === "hotel") {
     title.textContent = "🏨 Hotel";
     const row = document.createElement("div");
     row.className = "shop-item";
     row.innerHTML = `<span>Pasar la noche ($${GAME_CONFIG.hotelNightPrice.toLocaleString("es-CO")})</span><button>Dormir</button>`;
     row.querySelector("button").addEventListener("click", () => {
-      if (state.player.money < GAME_CONFIG.hotelNightPrice) return showToast("No tienes para el hotel. Toca dormir en la calle.");
+      if (state.player.money < GAME_CONFIG.hotelNightPrice) return showToast("No te alcanza para el hotel.");
       state.player.money -= GAME_CONFIG.hotelNightPrice;
       state.player.energy = 100;
       state.player.hp = Math.min(100, state.player.hp + 20);
-      showToast("Dormiste seguro en el hotel. Energía al 100%.");
+      showToast("Dormiste seguro en el hotel.");
       updateHUD();
       modal.classList.add("hidden");
     });
@@ -162,13 +225,27 @@ function openPlaceModal(id) {
       modal.classList.add("hidden");
     });
     body.appendChild(row);
+  } else if (id === "casa_venta") {
+    title.textContent = "🏠 Casa en Venta";
+    const row = document.createElement("div");
+    row.className = "shop-item";
+    row.innerHTML = `<span>Comprar propiedad ($${GAME_CONFIG.housePrice.toLocaleString("es-CO")})</span><button>Comprar</button>`;
+    row.querySelector("button").addEventListener("click", () => {
+      if (state.player.money < GAME_CONFIG.housePrice) return showToast("No tienes suficiente dinero.");
+      state.player.money -= GAME_CONFIG.housePrice;
+      state.player.power += 20;
+      showToast("¡Compraste la casa! +20 Poder.");
+      updateHUD();
+      modal.classList.add("hidden");
+    });
+    body.appendChild(row);
   } else if (id === "parque") {
     title.textContent = "🌳 Parque";
     const row = document.createElement("div");
     row.className = "shop-item";
-    row.innerHTML = `<span>Entrenar físico (+Fuerza, -Energía)</span><button>Entrenar</button>`;
+    row.innerHTML = `<span>Entrenar físico (+3 Fuerza)</span><button>Entrenar</button>`;
     row.querySelector("button").addEventListener("click", () => {
-      if (state.player.energy < 15) return showToast("Estás muy cansado para entrenar.");
+      if (state.player.energy < 15) return showToast("Estás muy cansado.");
       state.player.energy -= 15;
       state.player.hunger = Math.max(0, state.player.hunger - 10);
       state.player.thirst = Math.max(0, state.player.thirst - 12);
@@ -186,10 +263,9 @@ document.getElementById("close-modal-btn").addEventListener("click", () => {
   document.getElementById("interaction-modal").classList.add("hidden");
 });
 
-// Botón contextual (Lugares o Subirse al carro)
+// Botón contextual
 actionBtn.addEventListener("click", () => {
   if (!activeTarget) return;
-
   if (activeTarget === "exitCar") {
     state.inCar = false;
     World3D.playerMesh.visible = true;
@@ -197,13 +273,13 @@ actionBtn.addEventListener("click", () => {
     showToast("Te bajaste del carro.");
   } else if (activeTarget === "parkedCar") {
     if (state.player.level < 6 || state.player.strength < 25) {
-      showToast("Necesitas Nivel 6 y Fuerza 25 para forzar y robar este carro.");
-      PhoneUI.addPost("Alarma Ciudadana", `🚨 ${state.player.name} intentó abrir un carro sin saber.`);
+      showToast("Necesitas Nivel 6 y Fuerza 25 para robar este carro.");
+      PhoneUI.addPost("Alarma Ciudadana", `🚨 ${state.player.name} intentó abrir un carro.`);
     } else {
       state.inCar = true;
       World3D.playerMesh.visible = false;
-      showToast("¡Robaste el carro! Ahora es tuyo, manéjalo con cuidado.");
-      PhoneUI.addPost("Reporte Policial", `🚗 Se reporta carro robado cerca del centro.`);
+      showToast("¡Robaste el carro! Ahora es tuyo.");
+      PhoneUI.addPost("Reporte Policial", `🚗 Se reporta carro robado en el centro.`);
     }
   } else {
     openPlaceModal(activeTarget);
@@ -215,21 +291,24 @@ function animate() {
   if (!state.started || !World3D.renderer) return;
 
   const target = state.inCar ? World3D.parkedCar : World3D.playerMesh;
-  const speed = state.inCar ? 0.32 : 0.14;
-  let moving = false;
+  const speed = state.inCar ? 0.55 : (state.isRunning ? 0.26 : 0.14);
+  const moving = Math.hypot(joy.x, joy.y) > 0.08;
 
-  if (keys.up) { target.position.z -= speed; moving = true; }
-  if (keys.down) { target.position.z += speed; moving = true; }
-  if (keys.left) { target.position.x -= speed; moving = true; }
-  if (keys.right) { target.position.x += speed; moving = true; }
+  if (moving) {
+    target.position.x += joy.x * speed;
+    target.position.z += joy.y * speed;
+    // Girar al personaje hacia donde camina (y la cámara lo sigue detrás)
+    const targetAngle = Math.atan2(joy.x, joy.y);
+    target.rotation.y = targetAngle;
+  }
 
-  if (!state.inCar) World3D.animateWalk(moving);
+  if (!state.inCar) World3D.animateWalk(moving, state.isRunning);
 
-  // Carro en movimiento por la carretera
-  World3D.movingCar.position.x += 0.22;
-  if (World3D.movingCar.position.x > 45) World3D.movingCar.position.x = -45;
+  // Tráfico
+  World3D.movingCar.position.x += 0.42;
+  if (World3D.movingCar.position.x > 55) World3D.movingCar.position.x = -55;
 
-  // Atropello si estás a pie en el carril
+  // Atropello
   if (!state.inCar && World3D.playerMesh.position.distanceTo(World3D.movingCar.position) < 2.2) {
     state.player.hp = Math.max(0, state.player.hp - 25);
     World3D.playerMesh.position.z = 1;
@@ -237,19 +316,32 @@ function animate() {
     updateHUD();
   }
 
-  // Desgaste vital realista
+  // Día y noche
+  World3D.updateDayNight(state.player.faction);
+
+  // Desgaste vital
   survivalTick++;
   if (survivalTick % 180 === 0) {
     state.player.hunger = Math.max(0, state.player.hunger - 1);
     state.player.thirst = Math.max(0, state.player.thirst - 2);
-    if (moving && !state.inCar) state.player.energy = Math.max(0, state.player.energy - 1);
+    if (moving && !state.inCar) {
+      state.player.energy = Math.max(0, state.player.energy - (state.isRunning ? 3 : 1));
+    }
     if (state.player.hunger === 0 || state.player.thirst === 0) {
       state.player.hp = Math.max(0, state.player.hp - 3);
     }
     updateHUD();
   }
 
-  // Detectar cercanía a lugares o carro
+  // Enviar posición a Firebase
+  netTick++;
+  if (netTick % 12 === 0) {
+    NetSync.updateMyPosition(target.position.x, target.position.z, target.rotation.y);
+    const mini = document.getElementById("mini-map-canvas");
+    if (mini && PhoneUI.currentTab === "map") PhoneUI.drawMiniMap(mini);
+  }
+
+  // Cercanía a zonas o carro
   if (state.inCar) {
     activeTarget = "exitCar";
     actionBtn.textContent = "Bajarse del carro";
@@ -257,8 +349,7 @@ function animate() {
   } else {
     let found = null;
     for (const z of World3D.zones) {
-      const d = Math.hypot(target.position.x - z.x, target.position.z - z.z);
-      if (d < z.radius) {
+      if (Math.hypot(target.position.x - z.x, target.position.z - z.z) < z.radius) {
         found = z;
         break;
       }
@@ -282,5 +373,6 @@ function animate() {
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
 
+NetSync.init();
 PhoneUI.init();
 animate();
