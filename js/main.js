@@ -301,11 +301,18 @@ function animate() {
   const turnAmount = joy.x;
   const moving = Math.abs(movingForward) > 0.1 || Math.abs(turnAmount) > 0.1;
 
+  // Ángulo real hacia donde apunta la cámara en este momento
+  const camAngle = target.rotation.y + World3D.camYawOffset;
+
   if (Math.abs(turnAmount) > 0.08) {
     target.rotation.y -= turnAmount * 0.055;
   }
 
   if (Math.abs(movingForward) > 0.08) {
+    // Alinea al personaje con la dirección de la cámara y camina hacia allá
+    target.rotation.y = camAngle;
+    World3D.camYawOffset = 0;
+
     const moveStep = movingForward * speed;
     target.position.x += Math.sin(target.rotation.y) * moveStep;
     target.position.z += Math.cos(target.rotation.y) * moveStep;
