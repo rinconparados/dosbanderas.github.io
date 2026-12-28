@@ -396,7 +396,7 @@ function animate() {
     }
   }
 
-  World3D.updateCamera(target);
+  World3D.updateCamera(target, moving, camDrag);
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
 
