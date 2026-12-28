@@ -52,7 +52,7 @@ body {
 /* Globo de texto flotante */
 #speech-bubble {
   position: fixed;
-  top: 34%;
+  top: 30%;
   left: 50%;
   transform: translateX(-50%);
   background: #ffffff;
@@ -70,7 +70,7 @@ body {
 /* Botón contextual */
 #action-btn {
   position: fixed;
-  bottom: 155px;
+  bottom: 165px;
   left: 50%;
   transform: translateX(-50%);
   background: #2563eb;
@@ -103,8 +103,8 @@ body {
 /* Controles táctiles */
 #controls {
   position: fixed;
-  bottom: 16px;
-  left: 14px;
+  bottom: 18px;
+  left: 16px;
   right: 14px;
   display: flex;
   justify-content: space-between;
@@ -113,47 +113,50 @@ body {
   z-index: 12;
 }
 
-#dpad {
+/* Joystick circular (bolita) */
+#joystick-base {
   position: relative;
-  width: 126px;
-  height: 126px;
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.25);
   pointer-events: auto;
+  touch-action: none;
 }
-.d-btn {
+
+#joystick-knob {
   position: absolute;
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  border: 1px solid rgba(255,255,255,0.22);
-  background: rgba(15, 23, 42, 0.78);
-  color: #fff;
-  font-size: 16px;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: rgba(56, 189, 248, 0.85);
+  border: 2px solid #ffffff;
+  top: 34px;
+  left: 34px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  pointer-events: none;
 }
-.d-btn:active { background: #2563eb; }
-.up { top: 0; left: 42px; }
-.down { bottom: 0; left: 42px; }
-.left { top: 42px; left: 0; }
-.right { top: 42px; right: 0; }
 
 #quick-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   pointer-events: auto;
 }
 .round-btn {
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   border: 2px solid #38bdf8;
   background: rgba(15, 23, 42, 0.9);
-  font-size: 20px;
+  font-size: 19px;
 }
 
 /* Barra de chat */
 #chat-bar {
   position: fixed;
-  bottom: 160px;
+  bottom: 165px;
   left: 12px;
   right: 12px;
   display: flex;
@@ -236,10 +239,10 @@ body {
 /* Celular dentro del juego */
 .phone-frame {
   position: fixed;
-  right: 72px;
-  bottom: 24px;
-  width: 265px;
-  max-height: 68vh;
+  right: 70px;
+  bottom: 20px;
+  width: 270px;
+  max-height: 70vh;
   background: #0f172a;
   border: 3px solid #334155;
   border-radius: 20px;
@@ -266,11 +269,11 @@ body {
 }
 .tab-btn {
   flex: 1;
-  padding: 8px;
+  padding: 8px 2px;
   background: none;
   border: none;
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 .tab-btn.active { color: #38bdf8; border-bottom: 2px solid #38bdf8; }
