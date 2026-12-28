@@ -3,6 +3,10 @@ let activeTarget = null;
 let survivalTick = 0;
 let netTick = 0;
 
+// Arrastre manual de cámara (declarado arriba para evitar errores)
+let camDrag = false;
+let lastCamX = 0;
+
 // Estado del joystick circular (táctil, ratón y S-Pen)
 const joy = { x: 0, y: 0, active: false };
 const joyBase = document.getElementById("joystick-base");
@@ -34,6 +38,7 @@ const resetJoy = () => {
 
 joyBase.addEventListener("pointerdown", e => {
   e.preventDefault();
+  e.stopPropagation();
   joy.active = true;
   joyBase.setPointerCapture(e.pointerId);
   handleJoyMove(e.clientX, e.clientY);
@@ -292,9 +297,11 @@ actionBtn.addEventListener("click", () => {
 
 function animate() {
   requestAnimationFrame(animate);
-  if (!state.started || !World3D.renderer) return;
+  if (!state.started || !World3D.renderer || !World3D.scene || !World3D.camera) return;
 
   const target = state.inCar ? World3D.parkedCar : World3D.playerMesh;
+  if (!target) return;
+
   const speed = state.inCar ? 0.55 : (state.isRunning ? 0.26 : 0.14);
 
   const joyLen = Math.hypot(joy.x, joy.y);
@@ -332,15 +339,16 @@ function animate() {
   if (!state.inCar) World3D.animateWalk(moving, state.isRunning);
 
   // Tráfico
-  World3D.movingCar.position.x += 0.42;
-  if (World3D.movingCar.position.x > 55) World3D.movingCar.position.x = -55;
+  if (World3D.movingCar) {
+    World3D.movingCar.position.x += 0.42;
+    if (World3D.movingCar.position.x > 55) World3D.movingCar.position.x = -55;
 
-  // Atropello
-  if (!state.inCar && World3D.playerMesh.position.distanceTo(World3D.movingCar.position) < 2.2) {
-    state.player.hp = Math.max(0, state.player.hp - 25);
-    World3D.playerMesh.position.z = 1;
-    showToast("¡Te atropelló un carro! -25% de vida.");
-    updateHUD();
+    if (!state.inCar && World3D.playerMesh.position.distanceTo(World3D.movingCar.position) < 2.2) {
+      state.player.hp = Math.max(0, state.player.hp - 25);
+      World3D.playerMesh.position.z = 1;
+      showToast("¡Te atropelló un carro! -25% de vida.");
+      updateHUD();
+    }
   }
 
   // Día y noche
@@ -381,7 +389,7 @@ function animate() {
         break;
       }
     }
-    const carDist = target.position.distanceTo(World3D.parkedCar.position);
+    const carDist = World3D.parkedCar ? target.position.distanceTo(World3D.parkedCar.position) : 999;
     if (found) {
       activeTarget = found.id;
       actionBtn.textContent = found.label;
@@ -401,10 +409,7 @@ function animate() {
 }
 
 // Girar la cámara deslizando en el lado derecho de la pantalla
-let camDrag = false;
-let lastCamX = 0;
 const gameContainer = document.getElementById("game-container");
-
 gameContainer.addEventListener("pointerdown", e => {
   camDrag = true;
   lastCamX = e.clientX;
