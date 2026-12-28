@@ -14,25 +14,18 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 </head>
 <body>
-  <!-- Canvas 3D -->
   <div id="game-container"></div>
-
-  <!-- Capa de etiquetas 2D proyectadas -->
   <div id="labels-layer"></div>
-
-  <!-- Destello de daño -->
   <div id="damage-flash"></div>
-
-  <!-- Notificación Toast -->
   <div id="toast" class="hidden"></div>
 
-  <!-- Barra de progreso de pesca (8s) -->
-  <div id="fishing-bar-wrap" class="hidden">
-    <div id="fishing-label">🎣 Pescando... 8s</div>
-    <div class="bar"><div id="fishing-fill" class="fill thirst"></div></div>
+  <!-- Barra minimalista de acción (Comer 3s / Beber 3s / Obra 5s / Pesca 8s) -->
+  <div id="action-bar-wrap" class="hidden">
+    <div id="action-bar-label">⏳ Acción...</div>
+    <div class="bar"><div id="action-bar-fill" class="fill thirst"></div></div>
   </div>
 
-  <!-- PANTALLA DE INICIO / REGISTRO / LOGIN (MODO LANZAMIENTO: TODOS INICIAN NV 1) -->
+  <!-- PANTALLA DE INICIO / REGISTRO (MODO LANZAMIENTO: TODOS INICIAN NV 1) -->
   <div id="auth-screen" class="overlay-screen">
     <div class="auth-card">
       <div class="brand-flags">
@@ -116,7 +109,7 @@
       </div>
 
       <div class="hud-right">
-        <div id="hud-zone" class="zone-chip">📍 Pueblo</div>
+        <div id="hud-zone" class="zone-chip">📍 Pueblo · Av. Principal</div>
         <div id="hud-time" class="time-chip">☀️ 12:00</div>
         <div class="flag-status" id="hud-flag-status">🏳️ Puente libre</div>
         <div class="hud-actions">
@@ -127,20 +120,17 @@
       </div>
     </div>
 
-    <!-- Acciones rápidas -->
     <div id="quick-actions">
       <button class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
       <button id="btn-spawn-car" class="mini-btn hidden" onclick="Game.toggleMyCar()">🚙 Sacar mi carro</button>
       <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
     </div>
 
-    <!-- Botón contextual de proximidad -->
     <button id="interact-btn" class="hidden" onclick="Game.interact()">
       <span id="interact-icon">⚡</span>
       <span id="interact-text">Interactuar</span>
     </button>
 
-    <!-- CONTROLES TÁCTILES -->
     <div id="joystick-zone">
       <div id="joystick-base">
         <div id="joystick-stick"></div>
@@ -148,7 +138,6 @@
     </div>
 
     <div id="camera-drag-zone"></div>
-
     <button id="btn-sprint" class="sprint-btn">CORRER</button>
   </div>
 
@@ -181,13 +170,13 @@
     </div>
   </div>
 
-  <!-- PANTALLA DE MUERTE HARDCORE -->
+  <!-- PANTALLA DE MUERTE (SIN CERRAR SESIÓN) -->
   <div id="death-screen" class="overlay-screen hidden">
     <div class="death-card">
-      <h2>💀 HAS MUERTO</h2>
-      <p>Tu energía vital llegó a cero en Dos Banderas.</p>
-      <p class="death-sub">Puedes reaparecer en el hospital de tu ciudad.</p>
-      <button class="btn-primary danger-bg" onclick="location.reload()">Reaparecer</button>
+      <h2>💀 CAÍSTE INCONSCIENTE</h2>
+      <p id="death-summary">Te llevaron de urgencias al hospital.</p>
+      <p class="death-sub">Pierdes el 20% del efectivo, pero conservas tu nivel, XP, fuerza, casa, carro y contactos.</p>
+      <button class="btn-primary danger-bg" onclick="Game.respawnAtHospital()">🏥 Reaparecer en el Hospital</button>
     </div>
   </div>
 
