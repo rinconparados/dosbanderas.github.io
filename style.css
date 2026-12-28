@@ -34,13 +34,6 @@ html, body {
   border-radius: 8px; font-size: 11px; font-weight: 700; white-space: nowrap;
 }
 
-.chat-bubble {
-  position: absolute; transform: translate(-50%, -145%);
-  background: #ffffff; color: #0f172a; padding: 5px 10px;
-  border-radius: 12px; font-size: 12px; font-weight: 600;
-  max-width: 180px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.35);
-}
-
 #damage-flash {
   position: fixed; inset: 0; pointer-events: none; z-index: 15;
   background: radial-gradient(circle, transparent 45%, rgba(239, 68, 68, 0.65) 100%);
@@ -158,18 +151,18 @@ html, body {
   background: rgba(15, 23, 42, 0.82); padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
 }
 .mission-chip { border: 1px solid #f59e0b; color: #fde68a; }
-.hud-actions { display: flex; gap: 6px; margin-top: 2px; }
+.hud-actions { display: flex; gap: 5px; margin-top: 2px; }
 .icon-btn {
   background: rgba(15, 23, 42, 0.88); color: #fff; border: 1px solid rgba(255,255,255,0.2);
-  border-radius: 12px; padding: 7px 10px; font-size: 14px; font-weight: 700; cursor: pointer;
+  border-radius: 12px; padding: 7px 9px; font-size: 13px; font-weight: 700; cursor: pointer;
 }
 
-#quick-actions { position: fixed; top: 155px; right: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
+#quick-actions { position: fixed; top: 155px; right: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; z-index: 25; }
 .mini-btn {
   background: rgba(15, 23, 42, 0.84); color: #fff; border: 1px solid rgba(255,255,255,0.2);
-  padding: 6px 10px; border-radius: 10px; font-size: 11px; font-weight: 700;
+  padding: 6px 10px; border-radius: 10px; font-size: 11px; font-weight: 700; touch-action: manipulation;
 }
-.mini-btn.danger { background: rgba(220, 38, 38, 0.88); }
+.mini-btn.danger { background: rgba(220, 38, 38, 0.9); }
 
 #interact-btn {
   position: fixed; bottom: 130px; left: 50%; transform: translateX(-50%);
