@@ -351,7 +351,8 @@ const World3D = {
   updateCamera(targetMesh) {
     const dist = state.cameraMode === 0 ? 8.5 : state.cameraMode === 1 ? 22 : 4.2;
     const height = state.cameraMode === 0 ? 4.2 : state.cameraMode === 1 ? 18 : 2.1;
-    const angle = targetMesh.rotation.y + this.camYawOffset;
+    // La cámara usa su propio ángulo independiente (this.camYawOffset)
+    const angle = this.camYawOffset;
 
     const desired = new THREE.Vector3(
       targetMesh.position.x - Math.sin(angle) * dist,
@@ -359,12 +360,12 @@ const World3D = {
       targetMesh.position.z - Math.cos(angle) * dist
     );
 
-    this.camera.position.lerp(desired, 0.15);
+    this.camera.position.lerp(desired, 0.14);
 
     const lookTarget = new THREE.Vector3(
-      targetMesh.position.x + Math.sin(angle) * 2.5,
+      targetMesh.position.x,
       targetMesh.position.y + 1.5,
-      targetMesh.position.z + Math.cos(angle) * 2.5
+      targetMesh.position.z
     );
     this.camera.lookAt(lookTarget);
   }
