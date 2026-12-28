@@ -64,7 +64,7 @@ const PhoneUI = {
         `;
         body.appendChild(card);
         document.getElementById("call-audio-btn").addEventListener("click", () => {
-          showToast(`Solicitud de audio enviada a ${state.nearbyPlayer.name} (WebRTC listo para conectar)`);
+          showToast(`Solicitud de audio enviada a ${state.nearbyPlayer.name} (listo para WebRTC)`);
         });
       } else if (this.currentTab === "wallet") {
         const faction = GAME_CONFIG.factions[state.player.faction];
@@ -74,7 +74,7 @@ const PhoneUI = {
           <strong>Cuenta Bancaria</strong>
           <p style="font-size:18px;margin-top:6px;">$${state.player.money.toLocaleString("es-CO")}</p>
           <p style="color:#94a3b8;margin-top:4px;">Ciudad: ${faction.name}</p>
-          <p style="color:#38bdf8;margin-top:2px;">${state.player.verified ? "Cuenta Verificada ✔" : "Ciudadano estándar"}</p>
+          <p style="color:#38bdf8;margin-top:2px;">${state.player.verified ? "Cuenta Verificada ✔" : "Ciudadano"}</p>
         `;
         body.appendChild(card);
       }
