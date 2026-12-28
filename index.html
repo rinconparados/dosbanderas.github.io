@@ -1,189 +1,271 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Dos Banderas — Rol 3D</title>
-  <link rel="stylesheet" href="style.css" />
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
 
-  <!-- Three.js -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #f8fafc;
+  touch-action: none;
+}
 
-  <!-- Firebase Compat (Realtime Database) -->
-  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
-</head>
-<body>
-  <div id="game-container"></div>
-  <div id="labels-layer"></div>
-  <div id="damage-flash"></div>
-  <div id="toast" class="hidden"></div>
+.hidden { display: none !important; }
 
-  <div id="action-bar-wrap" class="hidden">
-    <div id="action-bar-label">⏳ Acción...</div>
-    <div class="bar"><div id="action-bar-fill" class="fill thirst"></div></div>
-  </div>
+#game-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+#labels-layer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
 
-  <!-- PANTALLA DE INICIO / REGISTRO -->
-  <div id="auth-screen" class="overlay-screen">
-    <div class="auth-card">
-      <div class="brand-flags">
-        <span class="flag-yellow"></span>
-        <span class="flag-blue"></span>
-      </div>
-      <h1>DOS BANDERAS</h1>
-      <p class="subtitle">Rol multijugador 3D en vivo</p>
+.name-tag {
+  position: absolute; transform: translate(-50%, -100%);
+  background: rgba(15, 23, 42, 0.78); color: #fff; padding: 2px 7px;
+  border-radius: 999px; font-size: 11px; font-weight: 700;
+  white-space: nowrap; border: 1px solid rgba(255,255,255,0.22);
+}
 
-      <div class="auth-tabs">
-        <button id="tab-login" class="auth-tab active" onclick="AuthUI.switchTab('login')">Entrar</button>
-        <button id="tab-register" class="auth-tab" onclick="AuthUI.switchTab('register')">Crear Cuenta</button>
-      </div>
+.place-tag {
+  position: absolute; transform: translate(-50%, -100%);
+  background: rgba(15, 23, 42, 0.7); color: #fde68a; padding: 2px 6px;
+  border-radius: 8px; font-size: 11px; font-weight: 700; white-space: nowrap;
+}
 
-      <div class="form-group">
-        <label>Usuario (sin espacios)</label>
-        <input id="auth-user" type="text" maxlength="16" placeholder="Ej: JuanPerez" autocomplete="username" />
-      </div>
+.chat-bubble {
+  position: absolute; transform: translate(-50%, -145%);
+  background: #ffffff; color: #0f172a; padding: 5px 10px;
+  border-radius: 12px; font-size: 12px; font-weight: 600;
+  max-width: 180px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+}
 
-      <div class="form-group">
-        <label>Contraseña</label>
-        <input id="auth-pass" type="password" maxlength="24" placeholder="Mínimo 4 caracteres" autocomplete="current-password" />
-      </div>
+#damage-flash {
+  position: fixed; inset: 0; pointer-events: none; z-index: 15;
+  background: radial-gradient(circle, transparent 45%, rgba(239, 68, 68, 0.65) 100%);
+  opacity: 0; transition: opacity 0.2s ease;
+}
 
-      <div id="register-fields" class="hidden">
-        <div class="form-group">
-          <label>Género</label>
-          <div class="faction-select">
-            <button type="button" class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">
-              <strong>👨 Hombre</strong>
-            </button>
-            <button type="button" class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">
-              <strong>👩 Mujer</strong>
-            </button>
-          </div>
-        </div>
+#toast {
+  position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.94); color: #fff; border: 1px solid rgba(255,255,255,0.22);
+  padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  z-index: 60; box-shadow: 0 8px 24px rgba(0,0,0,0.4); max-width: 90vw; text-align: center;
+}
 
-        <div class="form-group">
-          <label>Ciudad / Facción</label>
-          <div class="faction-select">
-            <button type="button" class="faction-btn pueblo selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">
-              <strong>Pueblo</strong>
-              <small>Oeste · Amarillo</small>
-            </button>
-            <button type="button" class="faction-btn orden" data-faction="orden" onclick="AuthUI.selectFaction('orden')">
-              <strong>Orden</strong>
-              <small>Este · Azul</small>
-            </button>
-          </div>
-        </div>
-        <p class="launch-note">🚀 Nuevos ciudadanos inician en <b>Nivel 1</b> con <b>$15.000</b>.</p>
-      </div>
+#action-bar-wrap {
+  position: fixed; bottom: 190px; left: 50%; transform: translateX(-50%);
+  width: 235px; background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.65); padding: 8px 12px;
+  border-radius: 12px; z-index: 30; text-align: center;
+}
+#action-bar-label { font-size: 12px; font-weight: 700; margin-bottom: 5px; }
 
-      <p id="auth-error" class="auth-error hidden"></p>
-      <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
-    </div>
-  </div>
+/* AUTH & MUERTE */
+.overlay-screen {
+  position: fixed; inset: 0;
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.28), rgba(15, 23, 42, 0.94) 45%, rgba(37, 99, 235, 0.35));
+  backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center;
+  padding: 16px; z-index: 100; touch-action: auto;
+}
+.auth-card, .death-card {
+  width: 100%; max-width: 380px; background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(255,255,255,0.14); border-radius: 20px; padding: 22px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.5); user-select: text;
+}
+.brand-flags { display: flex; justify-content: center; gap: 8px; margin-bottom: 10px; }
+.flag-yellow, .flag-blue { width: 28px; height: 16px; border-radius: 4px; }
+.flag-yellow { background: #facc15; } .flag-blue { background: #3b82f6; }
+.auth-card h1, .death-card h2 { margin: 0; text-align: center; font-size: 25px; letter-spacing: 1px; }
+.subtitle { margin: 4px 0 14px; text-align: center; color: #94a3b8; font-size: 13px; }
+.launch-note { margin: 8px 0 0; font-size: 11px; color: #fde68a; text-align: center; }
 
-  <!-- HUD PRINCIPAL -->
-  <div id="hud" class="hidden">
-    <div class="hud-top">
-      <div class="hud-left">
-        <div class="player-badge">
-          <span id="hud-faction-dot" class="faction-dot"></span>
-          <span id="hud-name">Jugador</span>
-          <span id="hud-verified" class="verified hidden">✓</span>
-          <span id="hud-cop-badge" class="cop-badge hidden">👮</span>
-          <span id="hud-wanted" class="wanted hidden">🚨 BUSCADO</span>
-        </div>
-        <div class="money-row">
-          <span id="hud-money">$0</span>
-          <span class="pill">Nv <b id="hud-level">1</b></span>
-          <span class="pill">Fza <b id="hud-str">10</b></span>
-          <span class="pill">Pod <b id="hud-power">0</b></span>
-        </div>
-        <div class="bars-grid">
-          <div class="bar-wrap"><span class="bar-lbl">❤️</span><div class="bar"><div id="bar-hp" class="fill hp"></div></div></div>
-          <div class="bar-wrap"><span class="bar-lbl">🍔</span><div class="bar"><div id="bar-hunger" class="fill hunger"></div></div></div>
-          <div class="bar-wrap"><span class="bar-lbl">💧</span><div class="bar"><div id="bar-thirst" class="fill thirst"></div></div></div>
-          <div class="bar-wrap"><span class="bar-lbl">⚡</span><div class="bar"><div id="bar-energy" class="fill energy"></div></div></div>
-        </div>
-      </div>
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.auth-tab {
+  background: #1e293b; color: #cbd5e1; border: 1px solid transparent;
+  padding: 9px; border-radius: 10px; font-weight: 700; cursor: pointer;
+}
+.auth-tab.active { background: #334155; color: #fff; border-color: #60a5fa; }
 
-      <div class="hud-right">
-        <div id="hud-zone" class="zone-chip">📍 Pueblo · Av. Principal</div>
-        <div id="hud-time" class="time-chip">☀️ 12:00</div>
-        <div class="flag-status" id="hud-flag-status">🏳️ Puente libre</div>
-        <div id="hud-mission" class="mission-chip hidden">📦 Misión activa</div>
-        <div class="hud-actions">
-          <button class="icon-btn" onclick="Game.cycleCamera()" title="Cámara">🎥 <span id="cam-label">N</span></button>
-          <button class="icon-btn" onclick="PhoneUI.open()" title="Teléfono">📱</button>
-          <button class="icon-btn" onclick="Game.openChatPrompt()" title="Hablar">💬</button>
-        </div>
-      </div>
-    </div>
+.form-group { margin-bottom: 12px; }
+.form-group label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 5px; font-weight: 600; }
+.form-group input, .form-group select {
+  width: 100%; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.16); background: #0b1120;
+  color: #fff; font-size: 15px; user-select: text;
+}
 
-    <div id="quick-actions">
-      <button class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
-      <button id="btn-spawn-car" class="mini-btn hidden" onclick="Game.toggleMyCar()">🚙 Sacar mi carro</button>
-      <button id="btn-store-car" class="mini-btn hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar en garaje</button>
-      <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
-      <button id="btn-attack" class="mini-btn danger hidden" onclick="Game.useWeapon()">⚔️ Atacar</button>
-    </div>
+.faction-select { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.faction-btn, .gender-btn {
+  padding: 10px; border-radius: 12px; background: #1e293b; color: #e2e8f0;
+  border: 2px solid transparent; display: flex; flex-direction: column; align-items: center; cursor: pointer;
+}
+.faction-btn small { font-size: 11px; opacity: 0.8; margin-top: 2px; }
+.faction-btn.pueblo.selected { border-color: #facc15; background: rgba(250, 204, 21, 0.16); }
+.faction-btn.orden.selected { border-color: #3b82f6; background: rgba(59, 130, 246, 0.18); }
+.gender-btn.selected { border-color: #a78bfa; background: rgba(167, 139, 250, 0.18); }
 
-    <button id="interact-btn" class="hidden" onclick="Game.interact()">
-      <span id="interact-icon">⚡</span>
-      <span id="interact-text">Interactuar</span>
-    </button>
+.auth-error {
+  color: #fca5a5; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 8px 10px; border-radius: 10px; font-size: 12px; margin: 0 0 10px;
+}
 
-    <div id="joystick-zone">
-      <div id="joystick-base">
-        <div id="joystick-stick"></div>
-      </div>
-    </div>
+.btn-primary {
+  width: 100%; padding: 13px; border: none; border-radius: 12px;
+  background: linear-gradient(90deg, #eab308, #3b82f6);
+  color: #fff; font-weight: 800; font-size: 15px; cursor: pointer;
+}
+.danger-bg { background: #ef4444; }
+.death-card { text-align: center; }
+.death-sub { color: #94a3b8; font-size: 13px; }
 
-    <div id="camera-drag-zone"></div>
-    <button id="btn-sprint" class="sprint-btn">CORRER</button>
-  </div>
+/* HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+.hud-top { display: flex; justify-content: space-between; align-items: flex-start; padding: max(10px, env(safe-area-inset-top)) 12px 0; gap: 8px; }
+.hud-left, .hud-right { display: flex; flex-direction: column; gap: 5px; pointer-events: auto; }
 
-  <!-- MODAL DE INTERACCIÓN -->
-  <div id="action-modal" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 id="modal-title">Lugar</h3>
-        <button class="close-btn" onclick="Game.closeModal()">✕</button>
-      </div>
-      <div id="modal-body" class="modal-body"></div>
-    </div>
-  </div>
+.player-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: rgba(15, 23, 42, 0.82); padding: 5px 10px; border-radius: 999px; font-size: 13px; font-weight: 700;
+}
+.faction-dot { width: 10px; height: 10px; border-radius: 50%; background: #facc15; }
+.verified { color: #38bdf8; font-weight: 900; }
+.cop-badge { font-size: 12px; }
+.wanted { color: #fca5a5; font-size: 11px; animation: pulse 0.9s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-  <!-- TELÉFONO MÓVIL -->
-  <div id="phone-modal" class="modal hidden">
-    <div class="phone-frame">
-      <div class="phone-header">
-        <span>📱 Teléfono</span>
-        <button class="close-btn" onclick="PhoneUI.close()">✕</button>
-      </div>
-      <div class="phone-tabs">
-        <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Muro</button>
-        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">Ciudad</button>
-        <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">Amigos</button>
-        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
-        <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
-        <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">Banco</button>
-      </div>
-      <div id="phone-content" class="phone-content"></div>
-    </div>
-  </div>
+.money-row {
+  display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+  background: rgba(15, 23, 42, 0.78); padding: 4px 8px; border-radius: 10px; font-size: 12px;
+}
+#hud-money { color: #4ade80; font-weight: 800; margin-right: 4px; }
+.pill { background: rgba(255,255,255,0.1); padding: 1px 6px; border-radius: 6px; font-size: 11px; }
 
-  <!-- PANTALLA DE MUERTE / CAPTURA -->
-  <div id="death-screen" class="overlay-screen hidden">
-    <div class="death-card">
-      <h2 id="death-title">💀 CAÍSTE INCONSCIENTE</h2>
-      <p id="death-summary">Te llevaron de urgencias al hospital.</p>
-      <p id="death-sub" class="death-sub">Pierdes el 20% del efectivo, pero conservas tu nivel, XP, fuerza, casa, garaje y contactos.</p>
-      <button id="death-btn" class="btn-primary danger-bg" onclick="Game.respawnAfterDown()">🏥 Reaparecer</button>
-    </div>
-  </div>
+.bars-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
+  background: rgba(15, 23, 42, 0.72); padding: 6px 8px; border-radius: 10px; width: 195px;
+}
+.bar-wrap { display: flex; align-items: center; gap: 4px; }
+.bar-lbl { font-size: 11px; width: 14px; }
+.bar { flex: 1; height: 7px; background: rgba(255,255,255,0.16); border-radius: 999px; overflow: hidden; }
+.fill { height: 100%; width: 100%; transition: width 0.2s linear; }
+.fill.hp { background: #ef4444; } .fill.hunger { background: #f59e0b; }
+.fill.thirst { background: #38bdf8; } .fill.energy { background: #4ade80; }
 
-  <script src="app.js"></script>
-</body>
-</html>
+.hud-right { align-items: flex-end; }
+.zone-chip, .time-chip, .flag-status, .mission-chip {
+  background: rgba(15, 23, 42, 0.82); padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+}
+.mission-chip { border: 1px solid #f59e0b; color: #fde68a; }
+.hud-actions { display: flex; gap: 6px; margin-top: 2px; }
+.icon-btn {
+  background: rgba(15, 23, 42, 0.88); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 12px; padding: 7px 10px; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+
+#quick-actions { position: fixed; top: 155px; right: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
+.mini-btn {
+  background: rgba(15, 23, 42, 0.84); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+  padding: 6px 10px; border-radius: 10px; font-size: 11px; font-weight: 700;
+}
+.mini-btn.danger { background: rgba(220, 38, 38, 0.88); }
+
+#interact-btn {
+  position: fixed; bottom: 130px; left: 50%; transform: translateX(-50%);
+  background: linear-gradient(90deg, #f59e0b, #2563eb); color: #fff; border: 2px solid #fff;
+  border-radius: 999px; padding: 11px 20px; font-size: 14px; font-weight: 800;
+  display: flex; align-items: center; gap: 8px; pointer-events: auto;
+  box-shadow: 0 10px 25px rgba(0,0,0,0.45); z-index: 20;
+}
+
+/* CONTROLES TÁCTILES */
+#joystick-zone {
+  position: fixed; left: 18px; bottom: max(22px, env(safe-area-inset-bottom));
+  width: 130px; height: 130px; pointer-events: auto; touch-action: none; z-index: 25;
+}
+#joystick-base {
+  width: 120px; height: 120px; border-radius: 50%;
+  background: rgba(15, 23, 42, 0.42); border: 2px solid rgba(255,255,255,0.35);
+  position: relative; display: flex; align-items: center; justify-content: center;
+}
+#joystick-stick {
+  width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,0.85);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4); transform: translate(0, 0); pointer-events: none;
+}
+
+#camera-drag-zone { position: fixed; right: 0; bottom: 0; width: 55%; height: 75%; pointer-events: auto; touch-action: none; z-index: 8; }
+
+.sprint-btn {
+  position: fixed; right: 22px; bottom: max(38px, env(safe-area-inset-bottom));
+  width: 78px; height: 78px; border-radius: 50%;
+  background: rgba(15, 23, 42, 0.65); border: 2px solid rgba(255,255,255,0.45);
+  color: #fff; font-size: 11px; font-weight: 800; pointer-events: auto; touch-action: none; z-index: 25;
+}
+.sprint-btn.active { background: rgba(34, 197, 94, 0.8); border-color: #fff; }
+
+/* MODALES Y TELÉFONO */
+.modal {
+  position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72);
+  display: flex; align-items: center; justify-content: center; padding: 14px;
+  z-index: 50; pointer-events: auto; touch-action: auto;
+}
+.modal-card, .phone-frame {
+  width: 100%; max-width: 410px; max-height: 82vh; background: #0f172a;
+  border: 1px solid rgba(255,255,255,0.18); border-radius: 20px;
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+}
+.modal-header, .phone-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 16px; background: #1e293b; font-weight: 800;
+}
+.modal-header h3 { margin: 0; font-size: 16px; }
+.close-btn {
+  background: rgba(255,255,255,0.12); color: #fff; border: none;
+  width: 30px; height: 30px; border-radius: 50%; font-weight: 800; cursor: pointer;
+}
+.modal-body, .phone-content {
+  padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; touch-action: pan-y;
+}
+
+.action-item {
+  background: #1e293b; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px;
+  padding: 11px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.action-item strong { display: block; font-size: 14px; }
+.action-item small { color: #94a3b8; font-size: 12px; }
+.action-btn {
+  background: #2563eb; color: #fff; border: none; border-radius: 10px;
+  padding: 8px 10px; font-weight: 700; font-size: 11px; white-space: nowrap;
+}
+.action-btn.dark { background: #7f1d1d; }
+.btn-group { display: flex; gap: 4px; flex-direction: column; }
+
+.phone-tabs { display: grid; grid-template-columns: repeat(6, 1fr); background: #0b1120; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.phone-tab { background: transparent; color: #94a3b8; border: none; padding: 10px 2px; font-size: 10.5px; font-weight: 700; }
+.phone-tab.active { color: #fff; border-bottom: 2px solid #3b82f6; }
+
+.post-card { background: #1e293b; border-radius: 12px; padding: 10px; border-left: 3px solid #60a5fa; }
+.post-card.alert { border-left-color: #ef4444; background: rgba(127, 29, 29, 0.35); }
+.post-card.pueblo { border-left-color: #facc15; }
+.post-meta { font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+.post-text { font-size: 13px; }
+
+.stat-box { background: #1e293b; border-radius: 12px; padding: 12px; border: 1px solid rgba(255,255,255,0.1); }
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.stat-card { background: #0b1120; padding: 10px; border-radius: 10px; text-align: center; }
+
+.sub-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.sub-tab { background: #1e293b; color: #cbd5e1; border: none; padding: 7px; border-radius: 8px; font-weight: 700; font-size: 12px; }
+.sub-tab.active { background: #2563eb; color: #fff; }
+
+.row-input { display: flex; gap: 6px; }
+.row-input input {
+  flex: 1; padding: 9px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.15);
+  background: #0b1120; color: #fff; font-size: 13px; user-select: text;
+}
+
+#gps-canvas {
+  width: 100%; height: 300px; border-radius: 12px;
+  background: #14532d; border: 1px solid rgba(255,255,255,0.2);
+}
