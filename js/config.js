@@ -1,25 +1,27 @@
 const GAME_CONFIG = {
-  title: "Dos Banderas",
+  title: "Dos Banderas 3D",
   factions: {
     pueblo: {
       id: "pueblo",
       name: "Ciudad del Pueblo",
       leaderName: "El Profe",
-      color: "#eab308",
-      bgColor: "#1e293b"
+      color: 0xeab308,
+      skyColor: 0x87ceeb
     },
     orden: {
       id: "orden",
       name: "Ciudad del Orden",
       leaderName: "Abele",
-      color: "#3b82f6",
-      bgColor: "#172554"
+      color: 0x2563eb,
+      skyColor: 0x6fa8dc
     }
   },
-  // Catálogo inicial de los bots (sin casa)
-  botShopItems: [
-    { id: "agua", name: "Agua y Pan", price: 5000, energy: 25 },
-    { id: "almuerzo", name: "Corrientazo", price: 15000, energy: 60 },
-    { id: "ganzua", name: "Kit de Ganzúa (+Robo)", price: 35000, stealBoost: 1 }
-  ]
+  // Productos realistas del Bot Tienda
+  shopItems: [
+    { id: "agua", name: "Botella de agua", price: 3000, thirst: 45, hunger: 0, energy: 0 },
+    { id: "corrientazo", name: "Corrientazo + jugo", price: 14000, thirst: 25, hunger: 60, energy: 10 },
+    { id: "energizante", name: "Energizante", price: 8000, thirst: 15, hunger: 0, energy: 45 }
+  ],
+  hotelNightPrice: 25000,
+  hospitalPrice: 20000
 };
