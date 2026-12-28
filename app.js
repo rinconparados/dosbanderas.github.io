@@ -1,5 +1,5 @@
 /* =========================================================
-   DOS BANDERAS — MOTOR 3D, FIREBASE, TELÉFONO Y CONTROLES
+   DOS BANDERAS — VERSIÓN DE LANZAMIENTO (3 ARCHIVOS)
    ========================================================= */
 
 // 1. CONFIGURACIÓN Y ESTADO GLOBAL
@@ -27,7 +27,7 @@ const FIREBASE_CONFIG = {
   measurementId: "G-D2MME8X1L9"
 };
 
-// Variables globales de control (requeridas)
+// Variables globales de control
 let camDrag = false;
 let lastCamX = 0;
 let joy = { active: false, pointerId: null, x: 0, y: 0, originX: 0, originY: 0 };
@@ -39,6 +39,7 @@ const state = {
   player: {
     user: "",
     name: "Jugador",
+    gender: "hombre",
     faction: "pueblo",
     verified: false,
     hp: 100,
@@ -50,7 +51,11 @@ const state = {
     xp: 0,
     power: 0,
     money: 15000,
-    bag: { pan: 1, agua: 1, botiquin: 0, ganzua: 0 },
+    bag: { pan: 1, agua: 1, botiquin: 0, ganzua: 0, pescado: 0, arma: 0 },
+    rodUses: 0,
+    ownedCar: null,
+    children: [],
+    contacts: [],
     properties: [],
     wantedUntil: 0,
     x: -36,
@@ -58,27 +63,32 @@ const state = {
     rotY: Math.PI / 2
   },
   inVehicle: null,
+  myCarMesh: null,
   sprinting: false,
-  camMode: 0, // 0 Normal, 1 Aérea, 2 Cerca
+  fishing: false,
+  camMode: 0,
   zone: "pueblo",
   bridgeFlag: "libre",
+  houses: {},
   socialPosts: [],
+  privateMessages: [],
+  activeChatPeer: null,
   otherPlayers: {},
   chatBubbles: {},
-  dayTime: 0.35, // 0..1 (0.5 = mediodía)
+  dayTime: 0.35,
   nearbyTarget: null,
-  tollPaidUntil: 0,
   shakeTime: 0
 };
 
 const fmtCOP = (n) => "$" + Math.round(n || 0).toLocaleString("es-CO");
+const cleanUser = (u) => (u || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
 
 async function hashPass(str) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("2B_" + str));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function showToast(msg, ms = 2600) {
+function showToast(msg, ms = 2800) {
   const el = document.getElementById("toast");
   if (!el) return;
   el.textContent = msg;
@@ -87,7 +97,6 @@ function showToast(msg, ms = 2600) {
   showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
 }
 
-// Audio procedural ligero (Web Audio API)
 const SoundFX = {
   ctx: null,
   play(freq = 520, dur = 0.08, type = "sine") {
@@ -123,6 +132,7 @@ const NetSync = {
       this.listenPosts();
       this.listenPlayers();
       this.listenFlag();
+      this.listenHouses();
       this.listenTransfers();
       console.log("Firebase conectado a Dos Banderas");
     } catch (err) {
@@ -134,9 +144,8 @@ const NetSync = {
     this.db.ref("posts").limitToLast(40).on("value", snap => {
       const data = snap.val();
       if (!data) return;
-      const list = Object.values(data).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-      state.socialPosts = list;
-      if (!document.getElementById("phone-modal").classList.contains("hidden")) {
+      state.socialPosts = Object.values(data).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "social") {
         PhoneUI.render();
       }
     });
@@ -144,10 +153,7 @@ const NetSync = {
 
   publishPost(post) {
     if (!this.enabled) return;
-    this.db.ref("posts").push({
-      ...post,
-      ts: Date.now()
-    });
+    this.db.ref("posts").push({ ...post, ts: Date.now() });
   },
 
   listenPlayers() {
@@ -155,9 +161,7 @@ const NetSync = {
       const data = snap.val() || {};
       delete data[state.playerId];
       state.otherPlayers = data;
-      if (window.World3D && World3D.scene) {
-        World3D.syncOtherPlayers(data);
-      }
+      if (window.World3D && World3D.scene) World3D.syncOtherPlayers(data);
     });
   },
 
@@ -165,7 +169,9 @@ const NetSync = {
     if (!this.enabled || !state.started) return;
     const ref = this.db.ref("players/" + state.playerId);
     ref.set({
+      user: state.player.user,
       name: state.player.name,
+      gender: state.player.gender || "hombre",
       faction: state.player.faction,
       verified: state.player.verified,
       x: Number(x.toFixed(2)),
@@ -180,8 +186,7 @@ const NetSync = {
 
   listenFlag() {
     this.db.ref("world/bridgeFlag").on("value", snap => {
-      const v = snap.val();
-      if (v) state.bridgeFlag = v;
+      if (snap.val()) state.bridgeFlag = snap.val();
       if (window.World3D && World3D.updateFlagVisual) World3D.updateFlagVisual();
     });
   },
@@ -190,6 +195,43 @@ const NetSync = {
     state.bridgeFlag = faction;
     if (this.enabled) this.db.ref("world/bridgeFlag").set(faction);
     if (window.World3D) World3D.updateFlagVisual();
+  },
+
+  listenHouses() {
+    this.db.ref("world/houses").on("value", snap => {
+      state.houses = snap.val() || {};
+      if (window.World3D && World3D.updateHouseVisuals) World3D.updateHouseVisuals();
+    });
+  },
+
+  saveHouse(houseId, data) {
+    state.houses[houseId] = data;
+    if (this.enabled) this.db.ref("world/houses/" + houseId).set(data);
+    if (window.World3D) World3D.updateHouseVisuals();
+  },
+
+  chatRoomId(u1, u2) {
+    return [cleanUser(u1), cleanUser(u2)].sort().join("__");
+  },
+
+  openPrivateChat(peer) {
+    state.activeChatPeer = peer;
+    if (!this.enabled) return;
+    const room = this.chatRoomId(state.player.user, peer);
+    this.db.ref("chats/" + room).limitToLast(30).off();
+    this.db.ref("chats/" + room).limitToLast(30).on("value", snap => {
+      const data = snap.val() || {};
+      state.privateMessages = Object.values(data).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "contacts") {
+        PhoneUI.render();
+      }
+    });
+  },
+
+  sendPrivateMsg(peer, text) {
+    if (!this.enabled || !peer || !text) return;
+    const room = this.chatRoomId(state.player.user, peer);
+    this.db.ref("chats/" + room).push({ from: state.player.user, name: state.player.name, text, ts: Date.now() });
   },
 
   listenTransfers() {
@@ -210,13 +252,7 @@ const NetSync = {
 
   sendTransfer(toUser, amount) {
     if (!this.enabled) return;
-    this.db.ref("transfers").push({
-      from: state.player.user,
-      to: toUser,
-      amount,
-      claimed: false,
-      ts: Date.now()
-    });
+    this.db.ref("transfers").push({ from: state.player.user, to: toUser, amount, claimed: false, ts: Date.now() });
   },
 
   saveUserProfile(userKey, profileData) {
@@ -225,25 +261,29 @@ const NetSync = {
   }
 };
 
-// AUTENTICACIÓN SIN CORREO (Usuario + Contraseña)
+// AUTENTICACIÓN (Usuarios existentes se respetan; nuevos inician Nv 1)
 const AuthUI = {
   mode: "login",
   faction: "pueblo",
+  gender: "hombre",
 
   switchTab(mode) {
     this.mode = mode;
     document.getElementById("tab-login").classList.toggle("active", mode === "login");
     document.getElementById("tab-register").classList.toggle("active", mode === "register");
     document.getElementById("register-fields").classList.toggle("hidden", mode !== "register");
-    document.getElementById("auth-submit").textContent = mode === "login" ? "Iniciar Sesión" : "Registrar y Jugar";
+    document.getElementById("auth-submit").textContent = mode === "login" ? "Iniciar Sesión" : "Crear Cuenta y Jugar";
     document.getElementById("auth-error").classList.add("hidden");
   },
 
   selectFaction(f) {
     this.faction = f;
-    document.querySelectorAll(".faction-btn").forEach(b => {
-      b.classList.toggle("selected", b.dataset.faction === f);
-    });
+    document.querySelectorAll(".faction-btn").forEach(b => b.classList.toggle("selected", b.dataset.faction === f));
+  },
+
+  selectGender(g) {
+    this.gender = g;
+    document.querySelectorAll(".gender-btn").forEach(b => b.classList.toggle("selected", b.dataset.gender === g));
   },
 
   error(msg) {
@@ -255,7 +295,7 @@ const AuthUI = {
   async submit() {
     const rawUser = document.getElementById("auth-user").value.trim();
     const pass = document.getElementById("auth-pass").value;
-    const userKey = rawUser.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    const userKey = cleanUser(rawUser);
 
     if (userKey.length < 3) return this.error("El usuario debe tener al menos 3 letras o números.");
     if (pass.length < 4) return this.error("La contraseña debe tener al menos 4 caracteres.");
@@ -271,34 +311,34 @@ const AuthUI = {
           btn.disabled = false;
           return this.error("Ese usuario ya existe. Elige otro o inicia sesión.");
         }
-
-        const role = document.getElementById("auth-role").value;
-        const startX = this.faction === "pueblo" ? -38 : 38;
         const profile = {
           user: userKey,
           name: rawUser,
+          gender: this.gender,
           faction: this.faction,
-          verified: role === "lider",
+          verified: false,
           hp: 100,
           hunger: 100,
           thirst: 100,
           energy: 100,
-          strength: role === "lider" ? 40 : role === "calle" ? 25 : 10,
-          level: role === "lider" ? 10 : role === "calle" ? 6 : 1,
+          strength: 10,
+          level: 1,
           xp: 0,
-          power: role === "lider" ? 50 : 0,
-          money: role === "lider" ? 5000000 : role === "calle" ? 60000 : 15000,
-          bag: { pan: 1, agua: 1, botiquin: 0, ganzua: role === "calle" ? 1 : 0 },
+          power: 0,
+          money: 15000,
+          bag: { pan: 1, agua: 1, botiquin: 0, ganzua: 0, pescado: 0, arma: 0 },
+          rodUses: 0,
+          ownedCar: null,
+          children: [],
+          contacts: [],
           properties: [],
           wantedUntil: 0,
-          x: startX,
+          x: this.faction === "pueblo" ? -38 : 38,
           z: 0,
           rotY: this.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2
         };
 
-        if (NetSync.enabled) {
-          await NetSync.db.ref("users/" + userKey).set({ passHash, profile });
-        }
+        if (NetSync.enabled) await NetSync.db.ref("users/" + userKey).set({ passHash, profile });
         localStorage.setItem("db_user_" + userKey, JSON.stringify({ passHash, profile }));
         this.enterGame(profile);
       } else {
@@ -311,14 +351,8 @@ const AuthUI = {
           const local = localStorage.getItem("db_user_" + userKey);
           if (local) record = JSON.parse(local);
         }
-        if (!record) {
-          btn.disabled = false;
-          return this.error("Usuario no encontrado. Crea una cuenta primero.");
-        }
-        if (record.passHash !== passHash) {
-          btn.disabled = false;
-          return this.error("Contraseña incorrecta.");
-        }
+        if (!record) { btn.disabled = false; return this.error("Usuario no encontrado."); }
+        if (record.passHash !== passHash) { btn.disabled = false; return this.error("Contraseña incorrecta."); }
         this.enterGame(record.profile);
       }
     } catch (e) {
@@ -329,14 +363,22 @@ const AuthUI = {
   },
 
   enterGame(profile) {
-    state.player = { ...state.player, ...profile };
+    state.player = {
+      ...state.player,
+      ...profile,
+      bag: { pan: 0, agua: 0, botiquin: 0, ganzua: 0, pescado: 0, arma: 0, ...(profile.bag || {}) },
+      contacts: profile.contacts || [],
+      children: profile.children || [],
+      properties: profile.properties || []
+    };
     state.player.hp = Math.max(25, state.player.hp || 100);
-    state.playerId = "u_" + profile.user;
-    state.zone = profile.x < 0 ? "pueblo" : "orden";
+    state.playerId = "u_" + state.player.user;
+    state.zone = state.player.x < 0 ? "pueblo" : "orden";
     state.started = true;
 
     document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("hud").classList.remove("hidden");
+    if (state.player.ownedCar) document.getElementById("btn-spawn-car").classList.remove("hidden");
 
     World3D.init();
     Game.updateHUD();
@@ -344,27 +386,20 @@ const AuthUI = {
   }
 };
 
-// 3. TELÉFONO, RED SOCIAL Y MAPA GPS (PhoneUI)
+// 3. TELÉFONO, RED SOCIAL, CONTACTOS/LLAMADAS Y GPS CON EMOJIS (PhoneUI)
 const PhoneUI = {
   tab: "social",
   socialFilter: "global",
 
-  open() {
-    document.getElementById("phone-modal").classList.remove("hidden");
-    this.render();
-  },
-  close() {
-    document.getElementById("phone-modal").classList.add("hidden");
-  },
+  open() { document.getElementById("phone-modal").classList.remove("hidden"); this.render(); },
+  close() { document.getElementById("phone-modal").classList.add("hidden"); },
   switchTab(t) {
     this.tab = t;
     document.querySelectorAll(".phone-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
     this.render();
   },
-  setFilter(f) {
-    this.socialFilter = f;
-    this.render();
-  },
+  setFilter(f) { this.socialFilter = f; this.render(); },
+
   publish() {
     const inp = document.getElementById("post-input");
     const txt = (inp?.value || "").trim();
@@ -380,29 +415,64 @@ const PhoneUI = {
     inp.value = "";
     SoundFX.play(660, 0.06);
   },
+
   sendSOS() {
     NetSync.publishPost({
       author: state.player.name,
       faction: state.player.faction,
       type: "alert",
       scope: "city",
-      text: `🆘 Necesito ayuda en (${Math.round(state.player.x)}, ${Math.round(state.player.z)}) — ${state.zone === "pueblo" ? "Pueblo" : "Orden"}`
+      text: `🆘 Ayuda en (${Math.round(state.player.x)}, ${Math.round(state.player.z)}) — ${state.zone === "pueblo" ? "Pueblo" : "Orden"}`
     });
     SoundFX.alert();
     showToast("Alerta enviada a tu ciudad");
   },
+
+  addContact(u, name) {
+    const key = cleanUser(u);
+    if (!key || key === state.player.user) return;
+    if (!state.player.contacts.find(c => c.user === key)) {
+      state.player.contacts.push({ user: key, name: name || u });
+      Game.saveProfile();
+      showToast(`✅ ${name || u} agregado a Contactos`);
+    }
+    this.render();
+  },
+
+  openChat(u) {
+    NetSync.openPrivateChat(u);
+    this.render();
+  },
+
+  sendPM() {
+    const inp = document.getElementById("pm-input");
+    const txt = (inp?.value || "").trim();
+    if (!txt || !state.activeChatPeer) return;
+    NetSync.sendPrivateMsg(state.activeChatPeer, txt.slice(0, 160));
+    inp.value = "";
+    SoundFX.play(700, 0.06);
+  },
+
+  callFriend(u) {
+    SoundFX.play(520, 0.25);
+    NetSync.sendPrivateMsg(u, "📞 [Llamada iniciada — habla por el chat o acércate]");
+    showToast(`📞 Llamando a ${u}...`);
+  },
+
   useItem(key) {
     if (!state.player.bag[key] || state.player.bag[key] <= 0) return;
     state.player.bag[key]--;
     if (key === "pan") { state.player.hunger = Math.min(100, state.player.hunger + 35); state.player.energy = Math.min(100, state.player.energy + 10); }
     if (key === "agua") { state.player.thirst = Math.min(100, state.player.thirst + 40); state.player.energy = Math.min(100, state.player.energy + 10); }
+    if (key === "pescado") { state.player.hunger = Math.min(100, state.player.hunger + 45); state.player.energy = Math.min(100, state.player.energy + 15); }
     if (key === "botiquin") { state.player.hp = Math.min(100, state.player.hp + 55); }
     SoundFX.coin();
     Game.saveProfile();
     this.render();
   },
+
   transfer() {
-    const to = (document.getElementById("bank-to")?.value || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+    const to = cleanUser(document.getElementById("bank-to")?.value || "");
     const amt = Math.floor(Number(document.getElementById("bank-amt")?.value || 0));
     if (!to || to === state.player.user) return showToast("Usuario destino inválido");
     if (amt <= 0 || amt > state.player.money) return showToast("Monto inválido o insuficiente");
@@ -431,7 +501,7 @@ const PhoneUI = {
           <input id="post-input" maxlength="140" placeholder="Publicar en el muro..." />
           <button class="action-btn" onclick="PhoneUI.publish()">Enviar</button>
         </div>
-        <button class="action-btn" style="background:#dc2626" onclick="PhoneUI.sendSOS()">🆘 Botón de Pánico (Mi Ciudad)</button>
+        <button class="action-btn" style="background:#dc2626" onclick="PhoneUI.sendSOS()">🆘 Botón de Pánico</button>
         ${posts.map(p => `
           <div class="post-card ${p.type === "alert" ? "alert" : p.faction}">
             <div class="post-meta">${p.author || "Sistema"} ${p.verified ? "✓" : ""} · ${p.faction === "orden" ? "Azul" : "Amarillo"}</div>
@@ -439,24 +509,74 @@ const PhoneUI = {
           </div>
         `).join("") || "<small>No hay publicaciones aún.</small>"}
       `;
+    } else if (this.tab === "contacts") {
+      const nearby = Object.values(state.otherPlayers).filter(op =>
+        Math.hypot(op.x - state.player.x, op.z - state.player.z) < 18
+      );
+      if (state.activeChatPeer) {
+        el.innerHTML = `
+          <button class="mini-btn" onclick="state.activeChatPeer=null; PhoneUI.render()">← Volver a Amigos</button>
+          <div class="action-item">
+            <div><strong>Chat con ${state.activeChatPeer}</strong></div>
+            <button class="action-btn" onclick="PhoneUI.callFriend('${state.activeChatPeer}')">📞 Llamar</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;max-height:190px;overflow-y:auto;">
+            ${state.privateMessages.map(m => `
+              <div class="post-card ${m.from === state.player.user ? "pueblo" : ""}">
+                <div class="post-meta">${m.name || m.from}</div>
+                <div class="post-text">${(m.text || "").replace(/</g, "&lt;")}</div>
+              </div>
+            `).join("") || "<small>Inicia la conversación.</small>"}
+          </div>
+          <div class="row-input">
+            <input id="pm-input" placeholder="Escribe un mensaje..." />
+            <button class="action-btn" onclick="PhoneUI.sendPM()">Enviar</button>
+          </div>
+        `;
+      } else {
+        el.innerHTML = `
+          <strong style="font-size:12px;color:#fde68a;">Cerca de ti ahora:</strong>
+          ${nearby.map(n => `
+            <div class="action-item">
+              <div><strong>${n.name}</strong><small>${n.faction === "orden" ? "Azul" : "Amarillo"}</small></div>
+              <button class="action-btn" onclick="PhoneUI.addContact('${n.user || n.name}', '${n.name}')">➕ Agendar</button>
+            </div>
+          `).join("") || "<small style='color:#94a3b8'>Acércate a otro jugador para agregarlo.</small>"}
+          <strong style="font-size:12px;color:#93c5fd;margin-top:6px;">Mis Contactos:</strong>
+          ${state.player.contacts.map(c => `
+            <div class="action-item">
+              <div><strong>${c.name}</strong><small>@${c.user}</small></div>
+              <div style="display:flex;gap:4px;">
+                <button class="action-btn" onclick="PhoneUI.openChat('${c.user}')">💬</button>
+                <button class="action-btn" onclick="PhoneUI.callFriend('${c.user}')">📞</button>
+              </div>
+            </div>
+          `).join("") || "<small style='color:#94a3b8'>Aún no tienes contactos guardados.</small>"}
+        `;
+      }
     } else if (this.tab === "gps") {
       el.innerHTML = `
-        <canvas id="gps-canvas" width="340" height="290"></canvas>
-        <small style="color:#94a3b8;text-align:center;">🟢 Tú · 🟡 Pueblo · 🔵 Orden · Franja central: Río y Puente</small>
+        <canvas id="gps-canvas" width="340" height="300"></canvas>
+        <small style="color:#cbd5e1;text-align:center;">
+          🏥 Hospital · 🏪 Tienda · 🔧 Taller · 🏨 Hotel · 🏠 Casa · 🧱 Obra · 🎣 Pesca · 🕶️ Ilegal (Nv6+)
+        </small>
       `;
       this.drawGPS();
     } else if (this.tab === "bag") {
       const b = state.player.bag;
       el.innerHTML = `
-        <div class="action-item"><div><strong>🍞 Pan (${b.pan || 0})</strong><small>+35 Hambre, +10 Energía</small></div><button class="action-btn" onclick="PhoneUI.useItem('pan')">Comer</button></div>
-        <div class="action-item"><div><strong>💧 Agua (${b.agua || 0})</strong><small>+40 Sed, +10 Energía</small></div><button class="action-btn" onclick="PhoneUI.useItem('agua')">Beber</button></div>
-        <div class="action-item"><div><strong>🩹 Botiquín (${b.botiquin || 0})</strong><small>+55 Vida (HP)</small></div><button class="action-btn" onclick="PhoneUI.useItem('botiquin')">Usar</button></div>
-        <div class="action-item"><div><strong>🧰 Ganzúa (${b.ganzua || 0})</strong><small>Se usa al robar un carro</small></div></div>
+        <div class="action-item"><div><strong>🍞 Pan (${b.pan || 0})</strong><small>+35 Hambre</small></div><button class="action-btn" onclick="PhoneUI.useItem('pan')">Comer</button></div>
+        <div class="action-item"><div><strong>💧 Agua (${b.agua || 0})</strong><small>+40 Sed</small></div><button class="action-btn" onclick="PhoneUI.useItem('agua')">Beber</button></div>
+        <div class="action-item"><div><strong>🐟 Pescado (${b.pescado || 0})</strong><small>+45 Hambre (o véndelo)</small></div><button class="action-btn" onclick="PhoneUI.useItem('pescado')">Comer</button></div>
+        <div class="action-item"><div><strong>🩹 Botiquín (${b.botiquin || 0})</strong><small>+55 Vida</small></div><button class="action-btn" onclick="PhoneUI.useItem('botiquin')">Usar</button></div>
+        <div class="action-item"><div><strong>🧰 Ganzúa (${b.ganzua || 0})</strong><small>Facilita robo de carro</small></div></div>
+        <div class="action-item"><div><strong>🔫 Arma (${b.arma || 0})</strong><small>Acceso Nv 6+</small></div></div>
+        <div class="action-item"><div><strong>👶 Hijos (${state.player.children.length})</strong><small>${state.player.gender === "mujer" ? "Puedes tener familia en casa" : "Forma familia con una jugadora"}</small></div></div>
       `;
     } else if (this.tab === "bank") {
       el.innerHTML = `
-        <div class="action-item"><div><strong>Saldo disponible</strong><small style="color:#4ade80;font-size:16px;font-weight:800;">${fmtCOP(state.player.money)}</small></div></div>
-        <div class="form-group"><label>Usuario destino (ej: juanperez)</label><input id="bank-to" placeholder="usuario" /></div>
+        <div class="action-item"><div><strong>Saldo</strong><small style="color:#4ade80;font-size:16px;font-weight:800;">${fmtCOP(state.player.money)}</small></div></div>
+        <div class="form-group"><label>Usuario destino</label><input id="bank-to" placeholder="usuario" /></div>
         <div class="form-group"><label>Monto en COP</label><input id="bank-amt" type="number" placeholder="5000" /></div>
         <button class="btn-primary" onclick="PhoneUI.transfer()">Enviar Transferencia</button>
       `;
@@ -471,7 +591,6 @@ const PhoneUI = {
     const mapX = (x) => ((x + GAME_CONFIG.worldHalf) / (GAME_CONFIG.worldHalf * 2)) * w;
     const mapZ = (z) => ((z + GAME_CONFIG.worldHalf) / (GAME_CONFIG.worldHalf * 2)) * h;
 
-    // Fondo tierra
     ctx.fillStyle = "#166534";
     ctx.fillRect(0, 0, w, h);
 
@@ -479,27 +598,27 @@ const PhoneUI = {
     ctx.fillStyle = "#2563eb";
     ctx.fillRect(mapX(GAME_CONFIG.riverMinX), 0, mapX(GAME_CONFIG.riverMaxX) - mapX(GAME_CONFIG.riverMinX), h);
 
-    // Puente principal y carretera
+    // Carretera y Puente
     ctx.fillStyle = "#475569";
     ctx.fillRect(0, mapZ(-9), w, mapZ(9) - mapZ(-9));
 
-    // Paso ilegal (Balsa)
+    // Balsa ilegal
     ctx.fillStyle = "#b45309";
     ctx.fillRect(mapX(GAME_CONFIG.riverMinX) - 2, mapZ(GAME_CONFIG.raftZ - 4), mapX(GAME_CONFIG.riverMaxX) - mapX(GAME_CONFIG.riverMinX) + 4, 14);
 
-    // Lugares clave
+    // Emojis de cada lugar
+    ctx.font = "14px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     World3D.places.forEach(p => {
-      ctx.fillStyle = p.color || "#facc15";
-      ctx.beginPath();
-      ctx.arc(mapX(p.x), mapZ(p.z), 4.5, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.emoji) ctx.fillText(p.emoji, mapX(p.x), mapZ(p.z));
     });
 
     // Otros jugadores
     Object.values(state.otherPlayers).forEach(op => {
       ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
       ctx.beginPath();
-      ctx.arc(mapX(op.x), mapZ(op.z), 5, 0, Math.PI * 2);
+      ctx.arc(mapX(op.x), mapZ(op.z), 4.5, 0, Math.PI * 2);
       ctx.fill();
     });
 
@@ -514,25 +633,12 @@ const PhoneUI = {
   }
 };
 
-// 4. MOTOR 3D, RÍO, PUENTE, CIUDADES, COLISIONES Y CÁMARA (World3D)
+// 4. MOTOR 3D — EDIFICIOS BAJOS Y RECONOCIBLES (1–2 PISOS)
 window.World3D = {
-  scene: null,
-  camera: null,
-  renderer: null,
-  sunLight: null,
-  hemiLight: null,
-  waterMesh: null,
-  flagMesh: null,
-  camYawOffset: 0,
-  manualCamActive: false,
-  colliders: [],
-  places: [],
-  lampLights: [],
-  traffic: [],
-  npcs: [],
-  playerMesh: null,
-  otherMeshes: {},
-  walkPhase: 0,
+  scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
+  waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
+  colliders: [], places: [], lampLights: [], traffic: [], npcs: [],
+  houseMeshes: {}, playerMesh: null, otherMeshes: {}, walkPhase: 0,
 
   init() {
     if (this.renderer) return;
@@ -549,14 +655,12 @@ window.World3D = {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Luces
-    this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.65);
+    this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.7);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.0);
     this.sunLight.position.set(55, 85, 45);
     this.sunLight.castShadow = true;
-    // REGLA OBLIGATORIA: usar shadow.mapSize
     this.sunLight.shadow.mapSize.width = 1024;
     this.sunLight.shadow.mapSize.height = 1024;
     this.sunLight.shadow.camera.near = 10;
@@ -572,13 +676,14 @@ window.World3D = {
     this.buildTraffic();
     this.buildNPCs();
 
-    // Crear jugador
-    this.playerMesh = this.createHumanoid(state.player.faction === "orden" ? 0x2563eb : 0xeab308);
+    this.playerMesh = this.createHumanoid(
+      state.player.faction === "orden" ? 0x2563eb : 0xeab308,
+      state.player.gender === "mujer"
+    );
     this.playerMesh.position.set(state.player.x, 0, state.player.z);
     this.playerMesh.rotation.y = state.player.rotY;
     this.scene.add(this.playerMesh);
 
-    // Posición inicial válida de cámara y lookAt desde el primer frame
     this.camera.position.set(state.player.x, 8, state.player.z + 14);
     this.camera.lookAt(state.player.x, 1.5, state.player.z);
 
@@ -597,12 +702,10 @@ window.World3D = {
   canMoveTo(x, z, radius = 0.8) {
     const h = GAME_CONFIG.worldHalf - 2;
     if (x < -h || x > h || z < -h || z > h) return false;
-    // Bloquear caída al río fuera del puente y la balsa
     const inRiver = x + radius > GAME_CONFIG.riverMinX && x - radius < GAME_CONFIG.riverMaxX;
     const onBridge = z >= GAME_CONFIG.bridgeMinZ + 0.5 && z <= GAME_CONFIG.bridgeMaxZ - 0.5;
     const onRaft = z >= GAME_CONFIG.raftZ - 4 && z <= GAME_CONFIG.raftZ + 4;
     if (inRiver && !onBridge && !onRaft) return false;
-
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i];
       if (x + radius > c.minX && x - radius < c.maxX && z + radius > c.minZ && z - radius < c.maxZ) return false;
@@ -611,168 +714,238 @@ window.World3D = {
   },
 
   buildTerrain() {
-    // Suelo Oeste (Pueblo - cálido) y Este (Orden - moderno)
-    const matPueblo = new THREE.MeshLambertMaterial({ color: 0x65a30d });
-    const matOrden = new THREE.MeshLambertMaterial({ color: 0x475569 });
-    const west = new THREE.Mesh(new THREE.BoxGeometry(100, 1, 224), matPueblo);
+    const west = new THREE.Mesh(new THREE.BoxGeometry(100, 1, 224), new THREE.MeshLambertMaterial({ color: 0x65a30d }));
     west.position.set(-62, -0.5, 0);
     west.receiveShadow = true;
     this.scene.add(west);
 
-    const east = new THREE.Mesh(new THREE.BoxGeometry(100, 1, 224), matOrden);
+    const east = new THREE.Mesh(new THREE.BoxGeometry(100, 1, 224), new THREE.MeshLambertMaterial({ color: 0x64748b }));
     east.position.set(62, -0.5, 0);
     east.receiveShadow = true;
     this.scene.add(east);
 
-    // Río azul translúcido
-    const riverGeo = new THREE.PlaneGeometry(24, 224, 8, 24);
-    const riverMat = new THREE.MeshPhongMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.78, shininess: 90 });
-    this.waterMesh = new THREE.Mesh(riverGeo, riverMat);
+    // Río
+    this.waterMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 224, 8, 24),
+      new THREE.MeshPhongMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.8, shininess: 90 })
+    );
     this.waterMesh.rotation.x = -Math.PI / 2;
     this.waterMesh.position.y = -0.35;
     this.scene.add(this.waterMesh);
 
-    // Carretera principal dos carriles
+    // Carretera
     const road = new THREE.Mesh(new THREE.BoxGeometry(220, 0.14, 18), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
     road.position.set(0, 0.02, 0);
     road.receiveShadow = true;
     this.scene.add(road);
 
-    // Líneas amarillas de la carretera
     for (let x = -100; x <= 100; x += 10) {
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(5, 0.05, 0.4), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
       stripe.position.set(x, 0.1, 0);
       this.scene.add(stripe);
     }
 
-    // Puente principal con barandas
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(28, 0.5, 20), new THREE.MeshLambertMaterial({ color: 0x64748b }));
+    // Puente principal
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(28, 0.5, 20), new THREE.MeshLambertMaterial({ color: 0x475569 }));
     bridge.position.set(0, -0.15, 0);
-    bridge.receiveShadow = true;
     this.scene.add(bridge);
-
-    const railMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
     [-9.6, 9.6].forEach(z => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(26, 1.3, 0.5), railMat);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(26, 1.3, 0.5), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
       rail.position.set(0, 0.75, z);
-      rail.castShadow = true;
       this.scene.add(rail);
     });
 
-    // Mástil de Bandera en el centro del puente
+    // Bandera del puente
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7), new THREE.MeshLambertMaterial({ color: 0xffffff }));
     pole.position.set(0, 3.5, -8.8);
     this.scene.add(pole);
     this.flagMesh = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.4, 0.15), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     this.flagMesh.position.set(1.4, 6.2, -8.8);
     this.scene.add(this.flagMesh);
-    this.places.push({ id: "flag", label: "Reclamar Bandera del Puente", type: "flag", x: 0, z: -7, radius: 5, color: "#ffffff" });
+    this.places.push({ id: "flag", label: "Reclamar Bandera", emoji: "🚩", type: "flag", x: 0, z: -7, radius: 5 });
 
-    // Paso ilegal (Balsa de madera en Z = 62)
+    // Balsa ilegal
     const raft = new THREE.Mesh(new THREE.BoxGeometry(25, 0.4, 8), new THREE.MeshLambertMaterial({ color: 0x92400e }));
     raft.position.set(0, -0.1, GAME_CONFIG.raftZ);
-    raft.receiveShadow = true;
     this.scene.add(raft);
-    this.places.push({ id: "raft", label: "Paso Ilegal (Balsa)", type: "raft", x: 0, z: GAME_CONFIG.raftZ, radius: 8, color: "#b45309" });
+    this.places.push({ id: "raft", label: "Balsa Ilegal", emoji: "🛶", type: "raft", x: 0, z: GAME_CONFIG.raftZ, radius: 8 });
 
-    // Puesto de peaje en lado Orden
-    const toll = new THREE.Mesh(new THREE.BoxGeometry(3, 3.2, 4), new THREE.MeshLambertMaterial({ color: 0x1d4ed8 }));
-    toll.position.set(18, 1.6, -12);
-    toll.castShadow = true;
-    this.scene.add(toll);
-    this.addBoxCollider(18, -12, 3, 4);
-    this.places.push({ id: "toll", label: "Puesto de Control / Peaje ($1.500)", type: "toll", x: 18, z: -8, radius: 7, color: "#3b82f6" });
-  },
-
-  addBuilding(x, z, w, h, d, color, placeInfo = null) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
-    mesh.position.set(x, h / 2, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
-    this.addBoxCollider(x, z, w, d);
-    if (placeInfo) {
-      this.places.push({ ...placeInfo, x: placeInfo.px ?? x, z: placeInfo.pz ?? (z + (z < 0 ? d / 2 + 3.5 : -d / 2 - 3.5)), radius: 6 });
-    }
-  },
-
-  addLamp(x, z, color = 0xfef08a) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 6), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
-    pole.position.set(x, 3, z);
-    this.scene.add(pole);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.35), new THREE.MeshBasicMaterial({ color }));
-    bulb.position.set(x, 6.2, z);
-    this.scene.add(bulb);
-    const light = new THREE.PointLight(color, 0, 22);
-    light.position.set(x, 5.8, z);
-    this.scene.add(light);
-    this.lampLights.push(light);
-  },
-
-  buildCities() {
-    // CIUDAD 1: PUEBLO (Oeste - Amarillo / Cálido)
-    this.addBuilding(-34, -22, 12, 7, 10, 0xfacc15, { id: "tienda_p", label: "Tienda del Pueblo", type: "shop", color: "#facc15" });
-    this.addBuilding(-54, -22, 14, 9, 11, 0xf97316, { id: "hotel_p", label: "Hotel La Plaza", type: "hotel", color: "#f97316" });
-    this.addBuilding(-74, -22, 14, 11, 12, 0xf8fafc, { id: "hosp_p", label: "Hospital del Pueblo", type: "hospital", color: "#ef4444" });
-    this.addBuilding(-34, 24, 14, 5, 12, 0xa16207, { id: "obra_p", label: "Obra en Construcción", type: "work", color: "#d97706" });
-    this.addBuilding(-56, 24, 11, 7, 10, 0xfb7185, { id: "casa_p", label: "Casa en Venta ($45.000)", type: "house", price: 45000, power: 15, color: "#fb7185" });
-
-    // Parque para entrenar fuerza
-    const park = new THREE.Mesh(new THREE.BoxGeometry(14, 0.2, 12), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
-    park.position.set(-76, 0.1, 24);
-    this.scene.add(park);
-    this.places.push({ id: "park_p", label: "Parque de Entrenamiento", type: "gym", x: -76, z: 24, radius: 7, color: "#22c55e" });
-
-    // CIUDAD 2: ORDEN (Este - Azul / Moderno)
-    this.addBuilding(34, -24, 12, 15, 12, 0x3b82f6, { id: "tienda_o", label: "Supermercado Orden", type: "shop", color: "#3b82f6" });
-    this.addBuilding(56, -24, 14, 22, 12, 0x1e3a8a, { id: "hotel_o", label: "Hotel Torre Azul", type: "hotel", color: "#1d4ed8" });
-    this.addBuilding(78, -24, 15, 16, 13, 0xe2e8f0, { id: "hosp_o", label: "Clínica Central", type: "hospital", color: "#ef4444" });
-    this.addBuilding(36, 26, 13, 24, 13, 0x334155, { id: "casa_o", label: "Apartamento Orden ($85.000)", type: "house", price: 85000, power: 30, color: "#38bdf8" });
-    this.addBuilding(60, 26, 14, 18, 12, 0x0284c7, { id: "obra_o", label: "Obra Estatal Orden", type: "work", color: "#0ea5e9" });
-
-    // Postes de luz
-    [-70, -40, 40, 70].forEach(x => {
-      this.addLamp(x, -11, x < 0 ? 0xfef08a : 0xbae6fd);
-      this.addLamp(x, 11, x < 0 ? 0xfef08a : 0xbae6fd);
+    // Muelles de pesca en ambas orillas
+    [[-15, -36, "pesca_p"], [15, -36, "pesca_o"]].forEach(([x, z, id]) => {
+      const dock = new THREE.Mesh(new THREE.BoxGeometry(8, 0.4, 6), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+      dock.position.set(x, 0.15, z);
+      this.scene.add(dock);
+      this.places.push({ id, label: "Zona de Pesca", emoji: "🎣", type: "fishing", x, z, radius: 6 });
     });
   },
 
-  createHumanoid(torsoColor = 0xeab308) {
+  // Edificios bajos reconocibles (1–2 pisos)
+  buildHospital(x, z, id, label) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(12, 5.2, 8), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+    base.position.y = 2.6;
+    base.castShadow = true;
+    g.add(base);
+    // Cruz roja 3D
+    const red = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const cv = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.8, 0.3), red);
+    cv.position.set(0, 3.3, z < 0 ? 4.1 : -4.1);
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.9, 0.3), red);
+    ch.position.set(0, 3.3, z < 0 ? 4.1 : -4.1);
+    g.add(cv, ch);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.addBoxCollider(x, z, 12, 8);
+    this.places.push({ id, label, emoji: "🏥", type: "hospital", x, z: z + (z < 0 ? 7 : -7), radius: 6 });
+  },
+
+  buildShop(x, z, id, label, stripeColor) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(9, 4.2, 7), new THREE.MeshLambertMaterial({ color: 0xfef3c7 }));
+    base.position.y = 2.1;
+    base.castShadow = true;
+    g.add(base);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.5, 2.6), new THREE.MeshLambertMaterial({ color: stripeColor }));
+    awning.position.set(0, 3.2, z < 0 ? 4.2 : -4.2);
+    g.add(awning);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.addBoxCollider(x, z, 9, 7);
+    this.places.push({ id, label, emoji: "🏪", type: "shop", x, z: z + (z < 0 ? 6.5 : -6.5), radius: 6 });
+  },
+
+  buildWorkshop(x, z, id, label) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(11, 4.8, 8), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+    base.position.y = 2.4;
+    g.add(base);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(6, 3.3, 0.3), new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+    door.position.set(0, 1.65, z < 0 ? 4.1 : -4.1);
+    g.add(door);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.addBoxCollider(x, z, 11, 8);
+    this.places.push({ id, label, emoji: "🔧", type: "workshop", x, z: z + (z < 0 ? 7 : -7), radius: 6 });
+  },
+
+  buildHotel(x, z, id, label, color) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(11, 6.8, 8), new THREE.MeshLambertMaterial({ color }));
+    base.position.y = 3.4;
+    base.castShadow = true;
+    g.add(base);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(5, 1.1, 0.3), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    sign.position.set(0, 5.5, z < 0 ? 4.1 : -4.1);
+    g.add(sign);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.addBoxCollider(x, z, 11, 8);
+    this.places.push({ id, label, emoji: "🏨", type: "hotel", x, z: z + (z < 0 ? 7 : -7), radius: 6 });
+  },
+
+  buildHousePlot(x, z, id, label, price) {
+    const g = new THREE.Group();
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(9, 0.4, 8), new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+    floor.position.y = 0.2;
+    g.add(floor);
+
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(8, 3.8, 7), new THREE.MeshLambertMaterial({ color: 0xfed7aa }));
+    walls.position.y = 2.0;
+    walls.visible = false;
+    g.add(walls);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(6.5, 2.8, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c }));
+    roof.position.y = 5.3;
+    roof.rotation.y = Math.PI / 4;
+    roof.visible = false;
+    g.add(roof);
+
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.houseMeshes[id] = { walls, roof };
+    this.places.push({ id, label, emoji: "🧱", type: "house", price, x, z: z + (z < 0 ? 6.5 : -6.5), radius: 6.5 });
+  },
+
+  updateHouseVisuals() {
+    Object.entries(this.houseMeshes).forEach(([id, parts]) => {
+      const h = state.houses[id] || { progress: 0 };
+      parts.walls.visible = h.progress >= 40;
+      parts.roof.visible = h.progress >= 100;
+      const p = this.places.find(pl => pl.id === id);
+      if (p) p.emoji = h.progress >= 100 ? "🏠" : "🧱";
+    });
+  },
+
+  buildCities() {
+    // PUEBLO (Oeste - Amarillo)
+    this.buildShop(-32, -20, "tienda_p", "Tienda Pueblo", 0xfacc15);
+    this.buildHotel(-50, -20, "hotel_p", "Hotel La Plaza", 0xf97316);
+    this.buildHospital(-70, -20, "hosp_p", "Hospital Pueblo");
+    this.buildWorkshop(-32, 22, "taller_p", "Taller Pueblo");
+    this.buildHousePlot(-52, 22, "casa_p1", "Casa en Obra (Pueblo)", 45000);
+
+    // Parque
+    const park = new THREE.Mesh(new THREE.BoxGeometry(12, 0.2, 10), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
+    park.position.set(-72, 0.1, 22);
+    this.scene.add(park);
+    this.places.push({ id: "park_p", label: "Parque Entrenamiento", emoji: "💪", type: "gym", x: -72, z: 22, radius: 6 });
+
+    // Mercado Negro (Nivel 6+)
+    const bm = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 6), new THREE.MeshLambertMaterial({ color: 0x18181b }));
+    bm.position.set(-78, 1.8, -56);
+    this.scene.add(bm);
+    this.places.push({ id: "black_market", label: "Negocio Ilícito (Nv 6+)", emoji: "🕶️", type: "illegal", x: -78, z: -50, radius: 6 });
+
+    // ORDEN (Este - Azul)
+    this.buildShop(32, -20, "tienda_o", "Supermercado Orden", 0x3b82f6);
+    this.buildHotel(52, -20, "hotel_o", "Hotel Torre Azul", 0x1d4ed8);
+    this.buildHospital(72, -20, "hosp_o", "Clínica Central");
+    this.buildWorkshop(32, 22, "taller_o", "Taller Orden");
+    this.buildHousePlot(52, 22, "casa_o1", "Casa en Obra (Orden)", 65000);
+
+    // Postes de luz
+    [-60, -30, 30, 60].forEach(x => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5.5), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+      pole.position.set(x, 2.75, -10.8);
+      this.scene.add(pole);
+      const l = new THREE.PointLight(x < 0 ? 0xfef08a : 0xbae6fd, 0, 22);
+      l.position.set(x, 5.5, -10.8);
+      this.scene.add(l);
+      this.lampLights.push(l);
+    });
+  },
+
+  createHumanoid(torsoColor = 0xeab308, isFemale = false) {
     const g = new THREE.Group();
     const skin = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
-    const hair = new THREE.MeshLambertMaterial({ color: 0x1f2937 });
+    const hair = new THREE.MeshLambertMaterial({ color: isFemale ? 0x451a03 : 0x1f2937 });
     const shirt = new THREE.MeshLambertMaterial({ color: torsoColor });
     const pants = new THREE.MeshLambertMaterial({ color: 0x0f172a });
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 14), skin);
     head.position.y = 2.65;
-    head.castShadow = true;
     g.add(head);
 
-    const hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.43, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hair);
-    hairMesh.position.y = 2.7;
+    const hairMesh = new THREE.Mesh(
+      isFemale ? new THREE.SphereGeometry(0.45, 12, 10) : new THREE.SphereGeometry(0.43, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      hair
+    );
+    hairMesh.position.y = isFemale ? 2.58 : 2.7;
     g.add(hairMesh);
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.05, 0.45), shirt);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(isFemale ? 0.78 : 0.9, 1.05, 0.42), shirt);
     torso.position.y = 1.7;
-    torso.castShadow = true;
     g.add(torso);
 
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.28), skin);
-    armL.position.set(-0.62, 1.65, 0);
-    g.add(armL);
-
-    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.9, 0.28), skin);
-    armR.position.set(0.62, 1.65, 0);
-    g.add(armR);
-
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 0.34), pants);
-    legL.position.set(-0.24, 0.58, 0);
-    g.add(legL);
-
-    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.05, 0.34), pants);
-    legR.position.set(0.24, 0.58, 0);
-    g.add(legR);
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.9, 0.25), skin);
+    armL.position.set(-0.58, 1.65, 0);
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.9, 0.25), skin);
+    armR.position.set(0.58, 1.65, 0);
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants);
+    legL.position.set(-0.22, 0.58, 0);
+    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants);
+    legR.position.set(0.22, 0.58, 0);
+    g.add(armL, armR, legL, legR);
 
     g.userData = { armL, armR, legL, legR };
     return g;
@@ -784,43 +957,44 @@ window.World3D = {
     if (speed > 0.3) {
       this.walkPhase += dt * (speed > 10 ? 13 : 8.5);
       const s = Math.sin(this.walkPhase) * 0.65;
-      armL.rotation.x = s;
-      armR.rotation.x = -s;
-      legL.rotation.x = -s;
-      legR.rotation.x = s;
+      armL.rotation.x = s; armR.rotation.x = -s; legL.rotation.x = -s; legR.rotation.x = s;
     } else {
-      armL.rotation.x *= 0.85;
-      armR.rotation.x *= 0.85;
-      legL.rotation.x *= 0.85;
-      legR.rotation.x *= 0.85;
+      armL.rotation.x *= 0.85; armR.rotation.x *= 0.85; legL.rotation.x *= 0.85; legR.rotation.x *= 0.85;
     }
   },
 
+  createCarMesh(colorHex = 0xef4444) {
+    const car = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.1, 2.2), new THREE.MeshLambertMaterial({ color: colorHex }));
+    body.position.y = 0.8;
+    car.add(body);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 1.9), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+    roof.position.y = 1.65;
+    car.add(roof);
+    return car;
+  },
+
+  // Reducido a SOLO 2 carros de bot para dar espacio a los autos de jugadores
   buildTraffic() {
-    const colors = [0xef4444, 0x3b82f6, 0xfacc15, 0x10b981];
-    for (let i = 0; i < 4; i++) {
-      const car = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.1, 2.2), new THREE.MeshLambertMaterial({ color: colors[i] }));
-      body.position.y = 0.8;
-      body.castShadow = true;
-      car.add(body);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.8, 1.9), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
-      roof.position.y = 1.65;
-      car.add(roof);
-      const dir = i % 2 === 0 ? 1 : -1;
-      car.position.set(-70 + i * 45, 0, dir === 1 ? 4.4 : -4.4);
-      car.rotation.y = dir === 1 ? 0 : Math.PI;
-      this.scene.add(car);
-      this.traffic.push({ mesh: car, dir, speed: 12 + i * 2, stolen: false });
-    }
+    [
+      { x: -60, dir: 1, color: 0xef4444 },
+      { x: 60, dir: -1, color: 0x3b82f6 }
+    ].forEach(c => {
+      const mesh = this.createCarMesh(c.color);
+      mesh.position.set(c.x, 0, c.dir === 1 ? 4.4 : -4.4);
+      mesh.rotation.y = c.dir === 1 ? 0 : Math.PI;
+      this.scene.add(mesh);
+      this.traffic.push({ mesh, dir: c.dir, speed: 12, stolen: false });
+    });
   },
 
+  // Bots trabajando en las obras
   buildNPCs() {
     [
-      { x: -45, z: -12, color: 0xf59e0b, dir: 1 },
-      { x: 45, z: 12, color: 0x38bdf8, dir: -1 }
+      { x: -52, z: 26, color: 0xf59e0b, dir: 1 },
+      { x: 52, z: 26, color: 0x38bdf8, dir: -1 }
     ].forEach(n => {
-      const m = this.createHumanoid(n.color);
+      const m = this.createHumanoid(n.color, false);
       m.position.set(n.x, 0, n.z);
       this.scene.add(m);
       this.npcs.push({ mesh: m, dir: n.dir, baseX: n.x });
@@ -829,14 +1003,11 @@ window.World3D = {
 
   syncOtherPlayers(data) {
     Object.keys(this.otherMeshes).forEach(id => {
-      if (!data[id]) {
-        this.scene.remove(this.otherMeshes[id]);
-        delete this.otherMeshes[id];
-      }
+      if (!data[id]) { this.scene.remove(this.otherMeshes[id]); delete this.otherMeshes[id]; }
     });
     Object.entries(data).forEach(([id, p]) => {
       if (!this.otherMeshes[id]) {
-        this.otherMeshes[id] = this.createHumanoid(p.faction === "orden" ? 0x2563eb : 0xeab308);
+        this.otherMeshes[id] = this.createHumanoid(p.faction === "orden" ? 0x2563eb : 0xeab308, p.gender === "mujer");
         this.scene.add(this.otherMeshes[id]);
       }
       const m = this.otherMeshes[id];
@@ -855,10 +1026,9 @@ window.World3D = {
   }
 };
 
-// 5. LÓGICA DEL JUEGO, CONTROLES 360° Y BUCLE PRINCIPAL
+// 5. LÓGICA DEL JUEGO, INTERACCIONES Y CONTROLES
 const Game = {
-  lastSave: 0,
-  lastNet: 0,
+  lastSave: 0, lastNet: 0,
 
   saveProfile() {
     const key = state.player.user;
@@ -878,6 +1048,7 @@ const Game = {
       state.player.level++;
       SoundFX.coin();
       showToast(`🎉 ¡Subiste a Nivel ${state.player.level}!`);
+      if (state.player.level === 6) showToast("🕶️ ¡Desbloqueaste Armas y Negocios Ilícitos!");
     }
   },
 
@@ -887,7 +1058,7 @@ const Game = {
   },
 
   openChatPrompt() {
-    const txt = prompt("Mensaje rápido (aparece sobre tu personaje):");
+    const txt = prompt("Mensaje rápido:");
     if (!txt) return;
     state.chatBubbles[state.playerId] = { text: txt.slice(0, 60), ts: Date.now() };
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
@@ -896,10 +1067,20 @@ const Game = {
   sleepStreet() {
     state.player.energy = Math.min(100, state.player.energy + 25);
     state.player.hp = Math.max(5, state.player.hp - 12);
-    state.player.hunger = Math.max(0, state.player.hunger - 10);
-    state.player.thirst = Math.max(0, state.player.thirst - 10);
-    showToast("Dormiste en la calle (+25⚡, -12❤️, -10🍔/💧)");
+    showToast("Dormiste en la calle (+25⚡, -12❤️)");
     this.saveProfile();
+  },
+
+  toggleMyCar() {
+    if (!state.player.ownedCar) return showToast("Compra un carro en el Taller");
+    if (state.inVehicle) return this.exitVehicle();
+    if (!state.myCarMesh) {
+      state.myCarMesh = World3D.createCarMesh(state.player.ownedCar.color || 0x22c55e);
+      World3D.scene.add(state.myCarMesh);
+    }
+    state.inVehicle = { mesh: state.myCarMesh, stolen: false, owned: true };
+    document.getElementById("btn-exit-car").classList.remove("hidden");
+    showToast("🚙 Conduciendo tu carro propio");
   },
 
   exitVehicle() {
@@ -907,112 +1088,187 @@ const Game = {
     state.inVehicle.stolen = false;
     state.inVehicle = null;
     document.getElementById("btn-exit-car").classList.add("hidden");
-    showToast("Te bajaste del vehículo");
   },
 
-  closeModal() {
-    document.getElementById("action-modal").classList.add("hidden");
-  },
-
+  closeModal() { document.getElementById("action-modal").classList.add("hidden"); },
   openModal(title, html) {
     document.getElementById("modal-title").textContent = title;
     document.getElementById("modal-body").innerHTML = html;
     document.getElementById("action-modal").classList.remove("hidden");
   },
 
+  startFishing() {
+    if (state.fishing) return;
+    if ((state.player.rodUses || 0) <= 0) {
+      if (state.player.money < 2000) return showToast("Necesitas $2.000 para alquilar la vara");
+      state.player.money -= 2000;
+      state.player.rodUses = 5;
+      showToast("🎣 Alquilaste una vara por 5 lanzadas");
+    }
+    state.fishing = true;
+    state.player.rodUses--;
+    const wrap = document.getElementById("fishing-bar-wrap");
+    const fill = document.getElementById("fishing-fill");
+    const lbl = document.getElementById("fishing-label");
+    wrap.classList.remove("hidden");
+
+    const start = Date.now();
+    const dur = 8000; // 8 segundos exactos
+    const tick = setInterval(() => {
+      const elapsed = Date.now() - start;
+      const pct = Math.min(100, (elapsed / dur) * 100);
+      const rem = Math.max(0, Math.ceil((dur - elapsed) / 1000));
+      fill.style.width = pct + "%";
+      lbl.textContent = `🎣 Pescando... ${rem}s`;
+      if (elapsed >= dur) {
+        clearInterval(tick);
+        wrap.classList.add("hidden");
+        state.fishing = false;
+        state.player.bag.pescado = (state.player.bag.pescado || 0) + 1;
+        this.addXP(25);
+        SoundFX.coin();
+        showToast("🐟 ¡Atrapaste un pescado! (+25 XP)");
+        this.saveProfile();
+      }
+    }, 100);
+  },
+
   interact() {
     const t = state.nearbyTarget;
     if (!t) return;
 
-    if (t.type === "shop") {
+    if (t.type === "fishing") {
+      this.startFishing();
+    } else if (t.type === "shop") {
       this.openModal(t.label, `
-        <div class="action-item"><div><strong>🍞 Pan</strong><small>$2.000 · Va a tu bolsa</small></div><button class="action-btn" onclick="Game.buyItem('pan',2000)">Comprar</button></div>
-        <div class="action-item"><div><strong>💧 Agua</strong><small>$1.500 · Va a tu bolsa</small></div><button class="action-btn" onclick="Game.buyItem('agua',1500)">Comprar</button></div>
-        <div class="action-item"><div><strong>🩹 Botiquín</strong><small>$8.000 · +55 Vida</small></div><button class="action-btn" onclick="Game.buyItem('botiquin',8000)">Comprar</button></div>
-        <div class="action-item"><div><strong>🧰 Ganzúa</strong><small>$15.000 · Facilita robo</small></div><button class="action-btn" onclick="Game.buyItem('ganzua',15000)">Comprar</button></div>
+        <div class="action-item"><div><strong>🍞 Pan</strong><small>$2.000</small></div><button class="action-btn" onclick="Game.buyItem('pan',2000)">Comprar</button></div>
+        <div class="action-item"><div><strong>💧 Agua</strong><small>$1.500</small></div><button class="action-btn" onclick="Game.buyItem('agua',1500)">Comprar</button></div>
+        <div class="action-item"><div><strong>🩹 Botiquín</strong><small>$8.000</small></div><button class="action-btn" onclick="Game.buyItem('botiquin',8000)">Comprar</button></div>
+        <div class="action-item"><div><strong>🐟 Vender Pescado</strong><small>+$4.000 c/u</small></div><button class="action-btn" onclick="Game.sellFish()">Vender</button></div>
       `);
-    } else if (t.type === "work") {
-      const bonus = state.bridgeFlag === state.player.faction ? 1.1 : 1;
-      const pay = Math.round(6500 * bonus);
-      if (state.player.energy < 15) return showToast("Necesitas al menos 15 de energía");
-      state.player.energy -= 15;
-      state.player.hunger = Math.max(0, state.player.hunger - 8);
-      state.player.thirst = Math.max(0, state.player.thirst - 8);
-      state.player.money += pay;
-      this.addXP(35);
-      SoundFX.coin();
-      showToast(`🧱 Cargaste bultos (+${fmtCOP(pay)}, +35 XP)`);
-      this.saveProfile();
-    } else if (t.type === "hotel") {
-      if (state.player.money < 5000) return showToast("Necesitas $5.000 para dormir");
-      state.player.money -= 5000;
-      state.player.energy = 100;
-      state.player.hp = Math.min(100, state.player.hp + 40);
-      SoundFX.coin();
-      showToast("🛏️ Dormiste seguro (+100% Energía, +40 HP)");
-      this.saveProfile();
-    } else if (t.type === "hospital") {
-      if (state.player.money < 7000) return showToast("Necesitas $7.000 para curarte");
-      state.player.money -= 7000;
-      state.player.hp = 100;
-      SoundFX.coin();
-      showToast("🏥 Curado al 100%");
-      this.saveProfile();
+    } else if (t.type === "workshop") {
+      this.openModal(t.label, `
+        <div class="action-item"><div><strong>🚗 Sedán Urbano</strong><small>$40.000 · Propio</small></div><button class="action-btn" onclick="Game.buyCar(40000, 0x22c55e)">Comprar</button></div>
+        <div class="action-item"><div><strong>🏎️ Deportivo</strong><small>$90.000 · Propio</small></div><button class="action-btn" onclick="Game.buyCar(90000, 0xf97316)">Comprar</button></div>
+        <div class="action-item"><div><strong>🔧 Reparar / Pintar</strong><small>$3.000</small></div><button class="action-btn" onclick="Game.repairCar()">Reparar</button></div>
+      `);
     } else if (t.type === "house") {
-      if (state.player.properties.includes(t.id)) return showToast("Ya eres dueño de esta propiedad");
-      if (state.player.money < t.price) return showToast(`Necesitas ${fmtCOP(t.price)}`);
-      state.player.money -= t.price;
-      state.player.power += t.power;
-      state.player.properties.push(t.id);
-      SoundFX.coin();
-      showToast(`🏠 ¡Compraste propiedad! (+${t.power} Poder)`);
-      this.saveProfile();
+      const h = state.houses[t.id] || { progress: 0, owner: null, residents: [] };
+      const isComplete = h.progress >= 100;
+      const residents = h.residents || [];
+      this.openModal(t.label, `
+        <div class="action-item"><div><strong>Progreso de obra: ${h.progress}%</strong><small>${isComplete ? "Casa terminada" : "Ayuda a los bots o termínala"}</small></div></div>
+        ${!isComplete ? `
+          <button class="btn-primary" onclick="Game.workHouse('${t.id}')">🧱 Trabajar en la obra (+10%, +$5.500)</button>
+          <button class="action-btn" onclick="Game.finishHouse('${t.id}', ${t.price})">🏗️ Terminar completa (${fmtCOP(t.price)})</button>
+        ` : `
+          <div class="action-item"><div><strong>Habitantes (${residents.length}/3)</strong><small>${residents.join(", ") || "Vacía"}</small></div></div>
+          <button class="action-btn" onclick="Game.inviteToHouse('${t.id}')">👥 Invitar amigo (máx. 3)</button>
+          <button class="action-btn" onclick="Game.sleepAtHome()">🛏️ Dormir gratis en casa</button>
+          ${state.player.gender === "mujer" ? `<button class="btn-primary" onclick="Game.haveChild()">👶 Tener / Cuidar hijo</button>` : ""}
+        `}
+      `);
+    } else if (t.type === "illegal") {
+      if (state.player.level < 6) {
+        return showToast("🔒 Requiere Nivel 6 para acceder a armas y negocios ilícitos.");
+      }
+      this.openModal("🕶️ Mercado Negro (Nv 6+)", `
+        <div class="action-item"><div><strong>🔫 Arma Corta</strong><small>$25.000</small></div><button class="action-btn dark" onclick="Game.buyItem('arma',25000)">Comprar</button></div>
+        <div class="action-item"><div><strong>🧰 Ganzúa</strong><small>$10.000</small></div><button class="action-btn dark" onclick="Game.buyItem('ganzua',10000)">Comprar</button></div>
+        <div class="action-item"><div><strong>💼 Encargo Ilícito</strong><small>+$18.000 · Riesgo de alerta</small></div><button class="action-btn dark" onclick="Game.doIllegalJob()">Hacer</button></div>
+      `);
+    } else if (t.type === "hotel") {
+      if (state.player.money < 5000) return showToast("Necesitas $5.000");
+      state.player.money -= 5000; state.player.energy = 100; state.player.hp = Math.min(100, state.player.hp + 40);
+      SoundFX.coin(); showToast("🛏️ Dormiste seguro"); this.saveProfile();
+    } else if (t.type === "hospital") {
+      if (state.player.money < 7000) return showToast("Necesitas $7.000");
+      state.player.money -= 7000; state.player.hp = 100;
+      SoundFX.coin(); showToast("🏥 Curado al 100%"); this.saveProfile();
     } else if (t.type === "gym") {
-      if (state.player.energy < 12) return showToast("Necesitas más energía para entrenar");
-      state.player.energy -= 12;
-      state.player.strength += 2;
-      this.addXP(20);
-      showToast("💪 Entrenaste físico (+2 Fuerza, +20 XP)");
-      this.saveProfile();
-    } else if (t.type === "toll") {
-      if (state.player.money < GAME_CONFIG.tollCost) return showToast("No tienes $1.500 para el peaje");
-      state.player.money -= GAME_CONFIG.tollCost;
-      state.tollPaidUntil = Date.now() + 90000;
-      SoundFX.coin();
-      showToast("✅ Peaje pagado. Puedes cruzar tranquilo.");
-      this.saveProfile();
+      if (state.player.energy < 12) return showToast("Necesitas más energía");
+      state.player.energy -= 12; state.player.strength += 2; this.addXP(20);
+      showToast("💪 +2 Fuerza, +20 XP"); this.saveProfile();
     } else if (t.type === "flag") {
       NetSync.setFlag(state.player.faction);
       SoundFX.coin();
-      NetSync.publishPost({
-        author: "Sistema",
-        faction: state.player.faction,
-        type: "alert",
-        scope: "global",
-        text: `🚩 ${state.player.name} izó la bandera de ${state.player.faction === "orden" ? "ORDEN" : "PUEBLO"} en el puente.`
-      });
-      showToast("¡Bandera reclamada para tu ciudad!");
+      NetSync.publishPost({ author: "Sistema", faction: state.player.faction, type: "alert", scope: "global", text: `🚩 ${state.player.name} tomó la bandera del puente.` });
+      showToast("¡Bandera reclamada!");
     } else if (t.type === "car") {
-      const hasLockpick = (state.player.bag.ganzua || 0) > 0;
-      const canSteal = (state.player.level >= 6 && state.player.strength >= 25) || hasLockpick;
-      if (!canSteal) {
-        SoundFX.alert();
-        state.player.wantedUntil = Date.now() + 45000;
-        NetSync.publishPost({
-          author: "Alerta Policial",
-          faction: state.player.faction,
-          type: "alert",
-          scope: "global",
-          text: `🚨 ${state.player.name} intentó robar un vehículo sin éxito (Req. Nv6/Fza25 o Ganzúa).`
-        });
-        return showToast("Falló el robo: alerta publicada en el Muro");
+      if (state.player.level < 6 && (state.player.bag.ganzua || 0) <= 0) {
+        return showToast("🔒 Robar carros requiere Nivel 6 o Ganzúa.");
       }
-      if (hasLockpick) state.player.bag.ganzua--;
-      state.inVehicle = t.ref;
-      t.ref.stolen = true;
+      if ((state.player.bag.ganzua || 0) > 0) state.player.bag.ganzua--;
+      state.inVehicle = t.ref; t.ref.stolen = true;
       document.getElementById("btn-exit-car").classList.remove("hidden");
-      showToast("🚗 Vehículo tomado. Conduce con el joystick.");
+      showToast("🚗 Vehículo tomado");
     }
+  },
+
+  workHouse(id) {
+    if (state.player.energy < 12) return showToast("Necesitas energía");
+    const h = state.houses[id] || { progress: 0, owner: null, residents: [] };
+    h.progress = Math.min(100, h.progress + 10);
+    const bonus = state.bridgeFlag === state.player.faction ? 1.1 : 1;
+    const pay = Math.round(5500 * bonus);
+    state.player.energy -= 12;
+    state.player.money += pay;
+    this.addXP(35);
+    NetSync.saveHouse(id, h);
+    SoundFX.coin();
+    showToast(`🧱 +10% obra · +${fmtCOP(pay)}`);
+    this.saveProfile();
+    this.closeModal();
+  },
+
+  finishHouse(id, price) {
+    if (state.player.money < price) return showToast(`Necesitas ${fmtCOP(price)}`);
+    state.player.money -= price;
+    state.player.power += 25;
+    NetSync.saveHouse(id, { progress: 100, owner: state.player.user, residents: [state.player.name] });
+    SoundFX.coin();
+    showToast("🏠 ¡Casa terminada y tuya! (+25 Poder)");
+    this.saveProfile();
+    this.closeModal();
+  },
+
+  inviteToHouse(id) {
+    const h = state.houses[id] || { progress: 100, residents: [] };
+    h.residents = h.residents || [];
+    if (h.residents.length >= 3) return showToast("Máximo 3 personas por casa");
+    const name = prompt("Nombre del amigo para vivir en la casa:");
+    if (!name) return;
+    h.residents.push(name.slice(0, 16));
+    NetSync.saveHouse(id, h);
+    showToast(`🏠 ${name} ahora vive en la casa (${h.residents.length}/3)`);
+    this.closeModal();
+  },
+
+  sleepAtHome() {
+    state.player.energy = 100; state.player.hp = Math.min(100, state.player.hp + 30);
+    showToast("😴 Dormiste en casa gratis (+100⚡)");
+    this.closeModal();
+  },
+
+  haveChild() {
+    const name = prompt("Nombre de tu hijo/a:");
+    if (!name) return;
+    state.player.children.push({ name: name.slice(0, 16), ts: Date.now() });
+    state.player.power += 10;
+    this.saveProfile();
+    showToast(`👶 ¡Nació ${name}! (+10 Poder familiar)`);
+    this.closeModal();
+  },
+
+  doIllegalJob() {
+    state.player.money += 18000;
+    state.player.wantedUntil = Date.now() + 40000;
+    this.addXP(60);
+    SoundFX.alert();
+    NetSync.publishPost({ author: "Alerta", faction: state.player.faction, type: "alert", scope: "global", text: `🚨 Actividad ilícita reportada cerca de ${state.zone === "pueblo" ? "Pueblo" : "Orden"}.` });
+    showToast("💼 +$18.000 (¡Cuidado, estás buscado!)");
+    this.saveProfile();
+    this.closeModal();
   },
 
   buyItem(key, price) {
@@ -1020,7 +1276,35 @@ const Game = {
     state.player.money -= price;
     state.player.bag[key] = (state.player.bag[key] || 0) + 1;
     SoundFX.coin();
-    showToast(`Compraste ${key} (guardado en tu bolsa)`);
+    showToast(`Compraste ${key}`);
+    this.saveProfile();
+  },
+
+  sellFish() {
+    if ((state.player.bag.pescado || 0) <= 0) return showToast("No tienes pescados");
+    state.player.bag.pescado--;
+    state.player.money += 4000;
+    SoundFX.coin();
+    showToast("🐟 Pescado vendido (+$4.000)");
+    this.saveProfile();
+  },
+
+  buyCar(price, color) {
+    if (state.player.money < price) return showToast("Dinero insuficiente");
+    state.player.money -= price;
+    state.player.ownedCar = { color };
+    document.getElementById("btn-spawn-car").classList.remove("hidden");
+    SoundFX.coin();
+    showToast("🚗 ¡Compraste tu propio carro!");
+    this.saveProfile();
+    this.closeModal();
+  },
+
+  repairCar() {
+    if (state.player.money < 3000) return showToast("Necesitas $3.000");
+    state.player.money -= 3000;
+    SoundFX.coin();
+    showToast("🔧 Carro reparado al 100%");
     this.saveProfile();
   },
 
@@ -1034,7 +1318,6 @@ const Game = {
     document.getElementById("hud-level").textContent = p.level;
     document.getElementById("hud-str").textContent = p.strength;
     document.getElementById("hud-power").textContent = p.power;
-
     document.getElementById("bar-hp").style.width = `${Math.max(0, p.hp)}%`;
     document.getElementById("bar-hunger").style.width = `${Math.max(0, p.hunger)}%`;
     document.getElementById("bar-thirst").style.width = `${Math.max(0, p.thirst)}%`;
@@ -1042,12 +1325,10 @@ const Game = {
 
     const hour = Math.floor(state.dayTime * 24);
     const min = Math.floor((state.dayTime * 24 - hour) * 60);
-    const isDay = hour >= 6 && hour < 19;
-    document.getElementById("hud-time").textContent = `${isDay ? "☀️" : "🌙"} ${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+    document.getElementById("hud-time").textContent = `${hour >= 6 && hour < 19 ? "☀️" : "🌙"} ${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
   }
 };
 
-// Configuración de Controles Táctiles (Joystick Pointer Events + Cámara)
 function setupControls() {
   const joyZone = document.getElementById("joystick-zone");
   const stick = document.getElementById("joystick-stick");
@@ -1056,55 +1337,42 @@ function setupControls() {
 
   joyZone.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
-    joy.active = true;
-    joy.pointerId = e.pointerId;
+    joy.active = true; joy.pointerId = e.pointerId;
     const rect = joyZone.getBoundingClientRect();
     joy.originX = rect.left + rect.width / 2;
     joy.originY = rect.top + rect.height / 2;
     joyZone.setPointerCapture(e.pointerId);
   });
-
   joyZone.addEventListener("pointermove", (e) => {
     if (!joy.active || e.pointerId !== joy.pointerId) return;
     e.stopPropagation();
     const dx = e.clientX - joy.originX;
     const dy = e.clientY - joy.originY;
     const maxR = 42;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, maxR);
+    const clamped = Math.min(Math.hypot(dx, dy), maxR);
     const ang = Math.atan2(dy, dx);
     joy.x = (Math.cos(ang) * clamped) / maxR;
     joy.y = (Math.sin(ang) * clamped) / maxR;
     stick.style.transform = `translate(${joy.x * maxR}px, ${joy.y * maxR}px)`;
   });
-
   const endJoy = (e) => {
     if (e.pointerId !== joy.pointerId) return;
-    e.stopPropagation();
-    joy.active = false;
-    joy.x = 0;
-    joy.y = 0;
+    e.stopPropagation(); joy.active = false; joy.x = 0; joy.y = 0;
     stick.style.transform = "translate(0px, 0px)";
   };
   joyZone.addEventListener("pointerup", endJoy);
   joyZone.addEventListener("pointercancel", endJoy);
 
   camZone.addEventListener("pointerdown", (e) => {
-    camDrag = true;
-    World3D.manualCamActive = true;
-    lastCamX = e.clientX;
+    camDrag = true; World3D.manualCamActive = true; lastCamX = e.clientX;
     camZone.setPointerCapture(e.pointerId);
   });
   camZone.addEventListener("pointermove", (e) => {
     if (!camDrag) return;
-    const dx = e.clientX - lastCamX;
-    lastCamX = e.clientX;
+    const dx = e.clientX - lastCamX; lastCamX = e.clientX;
     World3D.camYawOffset -= dx * 0.008;
   });
-  const endCam = () => {
-    camDrag = false;
-    World3D.manualCamActive = false;
-  };
+  const endCam = () => { camDrag = false; World3D.manualCamActive = false; };
   camZone.addEventListener("pointerup", endCam);
   camZone.addEventListener("pointercancel", endCam);
 
@@ -1113,7 +1381,6 @@ function setupControls() {
   sprintBtn.addEventListener("pointercancel", () => { state.sprinting = false; sprintBtn.classList.remove("active"); });
 }
 
-// Etiquetas 2D proyectadas
 function updateLabels() {
   const layer = document.getElementById("labels-layer");
   if (!layer || !World3D.camera) return;
@@ -1123,6 +1390,13 @@ function updateLabels() {
     if (v.z > 1) return null;
     return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
   };
+
+  World3D.places.forEach(p => {
+    if (Math.hypot(p.x - state.player.x, p.z - state.player.z) < 28) {
+      const sp = proj(p.x, 4.2, p.z);
+      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${p.emoji || ""} ${p.label}</div>`;
+    }
+  });
 
   const myChat = state.chatBubbles[state.playerId];
   if (myChat && Date.now() - myChat.ts < 5500) {
@@ -1141,7 +1415,6 @@ function updateLabels() {
   layer.innerHTML = html;
 }
 
-// BUCLE PRINCIPAL
 let lastTime = performance.now();
 function animate(now) {
   requestAnimationFrame(animate);
@@ -1150,37 +1423,26 @@ function animate(now) {
 
   if (!state.started || state.dead) return;
   const target = state.inVehicle ? state.inVehicle.mesh : World3D.playerMesh;
-  // REGLA OBLIGATORIA: verificar que renderer, scene, camera y target existan
   if (!World3D.renderer || !World3D.scene || !World3D.camera || !target) return;
 
-  // Movimiento 360° real relativo a la cámara
   const inputMag = Math.hypot(joy.x, joy.y);
   let moveSpeed = 0;
-  if (inputMag > 0.08) {
-    const maxSpd = state.inVehicle
-      ? GAME_CONFIG.carSpeed
-      : (state.sprinting && state.player.energy > 3 ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed);
+  if (inputMag > 0.08 && !state.fishing) {
+    const maxSpd = state.inVehicle ? GAME_CONFIG.carSpeed : (state.sprinting && state.player.energy > 3 ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed);
     moveSpeed = maxSpd * inputMag;
-
     const fwdX = -Math.sin(World3D.camYawOffset);
     const fwdZ = -Math.cos(World3D.camYawOffset);
     const rgtX = Math.cos(World3D.camYawOffset);
     const rgtZ = -Math.sin(World3D.camYawOffset);
-
     const dirX = fwdX * (-joy.y) + rgtX * joy.x;
     const dirZ = fwdZ * (-joy.y) + rgtZ * joy.x;
     const len = Math.hypot(dirX, dirZ) || 1;
     const nx = state.player.x + (dirX / len) * moveSpeed * dt;
     const nz = state.player.z + (dirZ / len) * moveSpeed * dt;
 
-    if (World3D.canMoveTo(nx, nz)) {
-      state.player.x = nx;
-      state.player.z = nz;
-    } else if (World3D.canMoveTo(nx, state.player.z)) {
-      state.player.x = nx;
-    } else if (World3D.canMoveTo(state.player.x, nz)) {
-      state.player.z = nz;
-    }
+    if (World3D.canMoveTo(nx, nz)) { state.player.x = nx; state.player.z = nz; }
+    else if (World3D.canMoveTo(nx, state.player.z)) { state.player.x = nx; }
+    else if (World3D.canMoveTo(state.player.x, nz)) { state.player.z = nz; }
 
     const desiredYaw = Math.atan2(dirX, dirZ);
     let diff = desiredYaw - state.player.rotY;
@@ -1188,21 +1450,14 @@ function animate(now) {
     while (diff < -Math.PI) diff += Math.PI * 2;
     state.player.rotY += diff * 0.18;
 
-    if (!state.inVehicle) {
-      state.player.energy = Math.max(0, state.player.energy - (state.sprinting ? 4.2 : 1.1) * dt);
-    }
+    if (!state.inVehicle) state.player.energy = Math.max(0, state.player.energy - (state.sprinting ? 4.0 : 1.0) * dt);
   }
 
   target.position.set(state.player.x, 0, state.player.z);
   target.rotation.y = state.inVehicle ? state.player.rotY - Math.PI / 2 : state.player.rotY;
-  if (state.inVehicle) {
-    World3D.playerMesh.visible = false;
-  } else {
-    World3D.playerMesh.visible = true;
-    World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt);
-  }
+  World3D.playerMesh.visible = !state.inVehicle;
+  if (!state.inVehicle) World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt);
 
-  // Auto-giro suave de cámara detrás del personaje cuando camina y no arrastra
   if (moveSpeed > 0.5 && !World3D.manualCamActive) {
     const behindYaw = state.player.rotY + Math.PI;
     let cDiff = behindYaw - World3D.camYawOffset;
@@ -1211,7 +1466,6 @@ function animate(now) {
     World3D.camYawOffset += cDiff * 0.035;
   }
 
-  // Modos de cámara (Normal, Aérea, Cerca)
   const camDist = state.camMode === 1 ? 26 : state.camMode === 2 ? 7 : 13;
   const camH = state.camMode === 1 ? 28 : state.camMode === 2 ? 4.5 : 7.5;
   const shake = state.shakeTime > 0 ? (Math.random() - 0.5) * 0.8 : 0;
@@ -1222,13 +1476,8 @@ function animate(now) {
     camH,
     state.player.z + Math.cos(World3D.camYawOffset) * camDist + shake
   );
-  World3D.camera.lookAt(
-    state.player.x - Math.sin(World3D.camYawOffset) * 3,
-    1.8,
-    state.player.z - Math.cos(World3D.camYawOffset) * 3
-  );
+  World3D.camera.lookAt(state.player.x - Math.sin(World3D.camYawOffset) * 3, 1.8, state.player.z - Math.cos(World3D.camYawOffset) * 3);
 
-  // Indicador de Zona al cruzar el río
   const newZone = state.player.x < 0 ? "pueblo" : "orden";
   if (newZone !== state.zone) {
     state.zone = newZone;
@@ -1236,50 +1485,40 @@ function animate(now) {
     showToast(newZone === "pueblo" ? "📍 Cruzaste a: Pueblo" : "📍 Cruzaste a: Ciudad del Orden");
   }
 
-  // Desgaste de supervivencia
-  state.player.hunger = Math.max(0, state.player.hunger - 0.35 * dt);
-  state.player.thirst = Math.max(0, state.player.thirst - 0.45 * dt);
-  if (state.player.hunger <= 0 || state.player.thirst <= 0) {
-    state.player.hp = Math.max(0, state.player.hp - 2.2 * dt);
-  }
+  state.player.hunger = Math.max(0, state.player.hunger - 0.3 * dt);
+  state.player.thirst = Math.max(0, state.player.thirst - 0.4 * dt);
+  if (state.player.hunger <= 0 || state.player.thirst <= 0) state.player.hp = Math.max(0, state.player.hp - 2.0 * dt);
 
-  // Tráfico y atropello
   World3D.traffic.forEach(c => {
     if (c.stolen) return;
     c.mesh.position.x += c.dir * c.speed * dt;
     if (c.mesh.position.x > 105) c.mesh.position.x = -105;
     if (c.mesh.position.x < -105) c.mesh.position.x = 105;
     if (!state.inVehicle && Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 2.6) {
-      state.player.hp = Math.max(0, state.player.hp - 25);
+      state.player.hp = Math.max(0, state.player.hp - 20);
       state.player.x += c.dir * 3;
-      state.shakeTime = 0.3;
-      SoundFX.hit();
-      const fl = document.getElementById("damage-flash");
-      fl.style.opacity = "1";
-      setTimeout(() => fl.style.opacity = "0", 220);
-      showToast("💥 ¡Te atropelló un carro! (-25 HP)");
+      state.shakeTime = 0.25; SoundFX.hit();
+      const fl = document.getElementById("damage-flash"); fl.style.opacity = "1";
+      setTimeout(() => fl.style.opacity = "0", 200);
+      showToast("💥 ¡Te atropelló un carro! (-20 HP)");
     }
   });
 
-  // NPCs peatones
   World3D.npcs.forEach(n => {
-    n.mesh.position.x += n.dir * 2.2 * dt;
-    if (Math.abs(n.mesh.position.x - n.baseX) > 18) n.dir *= -1;
+    n.mesh.position.x += n.dir * 2.0 * dt;
+    if (Math.abs(n.mesh.position.x - n.baseX) > 6) n.dir *= -1;
     n.mesh.rotation.y = n.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
   });
 
-  // Río animado + Ciclo Día/Noche
   if (World3D.waterMesh) World3D.waterMesh.position.y = -0.35 + Math.sin(now * 0.002) * 0.08;
   state.dayTime = (state.dayTime + dt * 0.004) % 1;
-  const sunAmt = Math.max(0.15, Math.sin(state.dayTime * Math.PI));
+  const sunAmt = Math.max(0.18, Math.sin(state.dayTime * Math.PI));
   World3D.sunLight.intensity = sunAmt * 1.1;
-  World3D.hemiLight.intensity = 0.25 + sunAmt * 0.55;
-  const skyColor = new THREE.Color().setHSL(0.57, 0.55, 0.12 + sunAmt * 0.55);
-  World3D.scene.background = skyColor;
-  World3D.scene.fog.color = skyColor;
+  World3D.hemiLight.intensity = 0.28 + sunAmt * 0.55;
+  const skyColor = new THREE.Color().setHSL(0.57, 0.55, 0.14 + sunAmt * 0.55);
+  World3D.scene.background = skyColor; World3D.scene.fog.color = skyColor;
   World3D.lampLights.forEach(l => l.intensity = sunAmt < 0.4 ? 1.4 : 0);
 
-  // Detección de proximidad para botón contextual
   let found = null;
   for (const p of World3D.places) {
     if (Math.hypot(p.x - state.player.x, p.z - state.player.z) < p.radius) { found = p; break; }
@@ -1287,43 +1526,32 @@ function animate(now) {
   if (!found && !state.inVehicle) {
     for (const c of World3D.traffic) {
       if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 5.2) {
-        found = { type: "car", label: "Tomar / Robar Vehículo", ref: c };
-        break;
+        found = { type: "car", label: "Tomar / Robar Carro (Nv6)", ref: c }; break;
       }
     }
   }
   state.nearbyTarget = found;
   const ib = document.getElementById("interact-btn");
-  if (found) {
-    document.getElementById("interact-text").textContent = found.label;
-    ib.classList.remove("hidden");
-  } else {
-    ib.classList.add("hidden");
-  }
+  if (found) { document.getElementById("interact-text").textContent = found.label; ib.classList.remove("hidden"); }
+  else { ib.classList.add("hidden"); }
 
-  // Muerte hardcore
   if (state.player.hp <= 0) {
     state.dead = true;
     document.getElementById("death-screen").classList.remove("hidden");
     return;
   }
 
-  // Sincronización periódica
   if (now - Game.lastNet > 220) {
     Game.lastNet = now;
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
     Game.updateHUD();
   }
-  if (now - Game.lastSave > 10000) {
-    Game.lastSave = now;
-    Game.saveProfile();
-  }
+  if (now - Game.lastSave > 10000) { Game.lastSave = now; Game.saveProfile(); }
 
   updateLabels();
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
 
-// Arranque
 NetSync.init();
 setupControls();
 requestAnimationFrame(animate);
