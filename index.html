@@ -17,7 +17,7 @@
   <!-- Canvas 3D -->
   <div id="game-container"></div>
 
-  <!-- Capa de etiquetas 2D proyectadas (nombres y burbujas de chat) -->
+  <!-- Capa de etiquetas 2D proyectadas -->
   <div id="labels-layer"></div>
 
   <!-- Destello de daño -->
@@ -26,7 +26,13 @@
   <!-- Notificación Toast -->
   <div id="toast" class="hidden"></div>
 
-  <!-- PANTALLA DE INICIO / REGISTRO / LOGIN -->
+  <!-- Barra de progreso de pesca (8s) -->
+  <div id="fishing-bar-wrap" class="hidden">
+    <div id="fishing-label">🎣 Pescando... 8s</div>
+    <div class="bar"><div id="fishing-fill" class="fill thirst"></div></div>
+  </div>
+
+  <!-- PANTALLA DE INICIO / REGISTRO / LOGIN (MODO LANZAMIENTO: TODOS INICIAN NV 1) -->
   <div id="auth-screen" class="overlay-screen">
     <div class="auth-card">
       <div class="brand-flags">
@@ -34,7 +40,7 @@
         <span class="flag-blue"></span>
       </div>
       <h1>DOS BANDERAS</h1>
-      <p class="subtitle">Rol multijugador 3D en tiempo real</p>
+      <p class="subtitle">Rol multijugador 3D en vivo</p>
 
       <div class="auth-tabs">
         <button id="tab-login" class="auth-tab active" onclick="AuthUI.switchTab('login')">Entrar</button>
@@ -53,7 +59,19 @@
 
       <div id="register-fields" class="hidden">
         <div class="form-group">
-          <label>Facción / Ciudad</label>
+          <label>Género</label>
+          <div class="faction-select">
+            <button type="button" class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">
+              <strong>👨 Hombre</strong>
+            </button>
+            <button type="button" class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">
+              <strong>👩 Mujer</strong>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Ciudad / Facción</label>
           <div class="faction-select">
             <button type="button" class="faction-btn pueblo selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">
               <strong>Pueblo</strong>
@@ -65,15 +83,7 @@
             </button>
           </div>
         </div>
-
-        <div class="form-group">
-          <label>Rol Inicial</label>
-          <select id="auth-role">
-            <option value="ciudadano">Ciudadano (Nv 1 · $15.000)</option>
-            <option value="calle">Ciudadano de Calle (Nv 6 · Fuerza 25 · $60.000)</option>
-            <option value="lider">Líder de Facción ✓ (Nv 10 · $5.000.000)</option>
-          </select>
-        </div>
+        <p class="launch-note">🚀 Todos los nuevos ciudadanos inician en <b>Nivel 1</b> con <b>$15.000</b>.</p>
       </div>
 
       <p id="auth-error" class="auth-error hidden"></p>
@@ -117,9 +127,10 @@
       </div>
     </div>
 
-    <!-- Botón de acción rápida (dormir en la calle o bajar del auto) -->
+    <!-- Acciones rápidas -->
     <div id="quick-actions">
-      <button id="btn-sleep-street" class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
+      <button class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
+      <button id="btn-spawn-car" class="mini-btn hidden" onclick="Game.toggleMyCar()">🚙 Sacar mi carro</button>
       <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
     </div>
 
@@ -152,7 +163,7 @@
     </div>
   </div>
 
-  <!-- TELÉFONO MÓVIL (RED SOCIAL, GPS, BANCO, INVENTARIO) -->
+  <!-- TELÉFONO MÓVIL -->
   <div id="phone-modal" class="modal hidden">
     <div class="phone-frame">
       <div class="phone-header">
@@ -161,6 +172,7 @@
       </div>
       <div class="phone-tabs">
         <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Muro</button>
+        <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">Amigos</button>
         <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
         <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
         <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">Banco</button>
