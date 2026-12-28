@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Dos Banderas</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Pantalla de inicio / Registro y elección de ciudad -->
+  <div id="auth-screen" class="modal">
+    <div class="modal-card auth-card">
+      <h1>🚩 Dos Banderas</h1>
+      <p class="subtitle">Elige tu nombre, tu ciudad y tu rol para empezar.</p>
+      <input type="text" id="reg-name" placeholder="Tu nombre de usuario" maxlength="16" />
+      <label class="field-label">Ciudad / Facción:</label>
+      <select id="reg-faction">
+        <option value="pueblo">Ciudad del Pueblo (El Profe)</option>
+        <option value="orden">Ciudad del Orden (Abele)</option>
+      </select>
+      <label class="field-label">Rol de prueba:</label>
+      <select id="reg-role">
+        <option value="ciudadano">Ciudadano ($50.000 inicial)</option>
+        <option value="lider_pueblo">Líder Verificado: El Profe ($5.000.000)</option>
+        <option value="lider_orden">Líder Verificado: Abele ($5.000.000)</option>
+      </select>
+      <button id="start-game-btn" class="btn-primary">Entrar a Dos Banderas</button>
+    </div>
+  </div>
+
+  <!-- HUD Superior -->
+  <header id="hud" class="hidden">
+    <div class="stat" id="hud-city">Ciudad</div>
+    <div class="stat">💰 $<span id="hud-money">50.000</span></div>
+    <div class="stat">⚡ <span id="hud-energy">100</span>%</div>
+    <div class="stat">❤️ <span id="hud-hp">100</span>%</div>
+    <div class="stat">🔓 Nv.<span id="hud-steal">1</span></div>
+  </header>
+
+  <!-- Lienzo del Juego (Mapa 2D) -->
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Botón de acción contextual -->
+  <button id="action-btn" class="hidden">Interactuar</button>
+
+  <!-- Notificación rápida -->
+  <div id="toast" class="hidden"></div>
+
+  <!-- Controles táctiles -->
+  <div id="controls" class="hidden">
+    <div id="dpad">
+      <button data-dir="up" class="d-btn up">▲</button>
+      <button data-dir="left" class="d-btn left">◄</button>
+      <button data-dir="right" class="d-btn right">►</button>
+      <button data-dir="down" class="d-btn down">▼</button>
+    </div>
+
+    <div id="quick-actions">
+      <button id="open-chat-btn" class="round-btn">💬</button>
+      <button id="open-phone-btn" class="round-btn">📱</button>
+    </div>
+  </div>
+
+  <!-- Barra de chat de proximidad -->
+  <div id="chat-bar" class="hidden">
+    <input type="text" id="chat-input" placeholder="Escribe para los que estén cerca..." maxlength="50" />
+    <button id="send-chat-btn">Enviar</button>
+    <button id="close-chat-btn">✕</button>
+  </div>
+
+  <!-- Modal de Tienda / Bot -->
+  <div id="bot-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="bot-title">Tienda del Bot</h3>
+      <div id="bot-items"></div>
+      <button id="bot-steal-btn" class="btn-danger">Intentar robar caja</button>
+      <button id="close-bot-btn" class="btn-secondary">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- Celular dentro del juego -->
+  <div id="phone-modal" class="phone-frame hidden">
+    <div class="phone-header">
+      <span>📱 Dos Banderas OS</span>
+      <button id="close-phone-btn">✕</button>
+    </div>
+    <div class="phone-tabs">
+      <button class="tab-btn active" data-tab="social">Muro</button>
+      <button class="tab-btn" data-tab="calls">Cerca</button>
+      <button class="tab-btn" data-tab="wallet">Banco</button>
+    </div>
+    <div id="phone-body"></div>
+    <div id="phone-composer" class="hidden">
+      <input type="text" id="post-input" placeholder="Publica en el muro..." maxlength="80" />
+      <button id="send-post-btn">Publicar</button>
+    </div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/phone.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
