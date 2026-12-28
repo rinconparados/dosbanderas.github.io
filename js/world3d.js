@@ -26,7 +26,7 @@ const World3D = {
     const container = document.getElementById("game-container");
     container.innerHTML = "";
 
-    const faction = GAME_CONFIG.factions[factionKey];
+    const faction = GAME_CONFIG.factions[factionKey] || GAME_CONFIG.factions.pueblo;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(faction.skyDay);
     this.scene.fog = new THREE.Fog(faction.skyDay, 34, 115);
@@ -86,6 +86,7 @@ const World3D = {
     }
 
     // Edificios y zonas
+    this.builderBots = [];
     this.buildShop(-10, -8);
     this.buildHotel(10, -8);
     this.buildHospital(22, -8);
@@ -107,6 +108,11 @@ const World3D = {
     this.parts = pData.parts;
     this.playerMesh.position.set(0, 0, -1);
     this.scene.add(this.playerMesh);
+
+    // Posición inicial garantizada de la cámara mirando al jugador y las calles
+    this.camYawOffset = 0;
+    this.camera.position.set(0, 4.2, -9.5);
+    this.camera.lookAt(0, 1.5, 1);
 
     window.addEventListener("resize", () => {
       if (!this.camera || !this.renderer) return;
@@ -193,6 +199,7 @@ const World3D = {
   },
 
   animateWalk(isMoving, isRunning) {
+    if (!this.parts || !this.parts.leftLeg) return;
     if (isMoving) {
       this.walkTime += isRunning ? 0.38 : 0.22;
       const swing = Math.sin(this.walkTime) * (isRunning ? 0.82 : 0.52);
@@ -213,6 +220,7 @@ const World3D = {
   },
 
   syncOtherPlayers(playersMap) {
+    if (!this.scene) return;
     Object.keys(this.otherMeshes).forEach(id => {
       if (!playersMap[id]) {
         this.scene.remove(this.otherMeshes[id]);
@@ -232,15 +240,17 @@ const World3D = {
   },
 
   updateDayNight(factionKey) {
+    if (!this.scene || !this.sunLight) return;
     this.dayTime += 0.0005;
     const isNight = Math.sin(this.dayTime) < -0.15;
-    const faction = GAME_CONFIG.factions[factionKey];
+    const faction = GAME_CONFIG.factions[factionKey] || GAME_CONFIG.factions.pueblo;
     const targetSky = new THREE.Color(isNight ? faction.skyNight : faction.skyDay);
     this.scene.background.lerp(targetSky, 0.02);
     this.scene.fog.color.copy(this.scene.background);
     this.sunLight.intensity = isNight ? 0.25 : 0.95;
     this.hemiLight.intensity = isNight ? 0.35 : 0.85;
-    document.getElementById("hud-time").textContent = isNight ? "🌙 Noche" : "☀️ Día";
+    const hudTime = document.getElementById("hud-time");
+    if (hudTime) hudTime.textContent = isNight ? "🌙 Noche" : "☀️ Día";
   },
 
   buildLampPost(x, z) {
@@ -349,8 +359,10 @@ const World3D = {
   },
 
   updateCamera(targetMesh, isMoving, manualCamActive) {
-    // Si estás caminando y no estás moviendo la cámara con el dedo,
-    // la cámara se alinea suavemente detrás de la espalda del muñeco
+    if (!targetMesh || !this.camera) return;
+
+    // Si caminas y no estás tocando la cámara con el dedo,
+    // la cámara gira suavemente detrás de la espalda del muñeco
     if (isMoving && !manualCamActive) {
       let diff = targetMesh.rotation.y - this.camYawOffset;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -370,7 +382,7 @@ const World3D = {
 
     this.camera.position.lerp(desired, 0.14);
 
-    // Mira un poco adelante del muñeco para ver bien con qué te puedes estrellar
+    // Mira un poco adelante del muñeco para ver siempre el camino
     const lookTarget = new THREE.Vector3(
       targetMesh.position.x + Math.sin(angle) * 2.0,
       targetMesh.position.y + 1.5,
