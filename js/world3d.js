@@ -44,8 +44,8 @@ const World3D = {
     this.sunLight = new THREE.DirectionalLight(0xffffff, 0.95);
     this.sunLight.position.set(25, 40, 20);
     this.sunLight.castShadow = true;
-    this.sunLight.shadowMap.width = 1024;
-    this.sunLight.shadowMap.height = 1024;
+    this.sunLight.shadow.mapSize.width = 1024;
+    this.sunLight.shadow.mapSize.height = 1024;
     this.scene.add(this.sunLight);
 
     // Suelo
