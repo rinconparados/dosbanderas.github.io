@@ -19,13 +19,12 @@
   <div id="damage-flash"></div>
   <div id="toast" class="hidden"></div>
 
-  <!-- Barra minimalista de acción (Comer 3s / Beber 3s / Obra 5s / Cultivo 5s / Pesca 8s) -->
   <div id="action-bar-wrap" class="hidden">
     <div id="action-bar-label">⏳ Acción...</div>
     <div class="bar"><div id="action-bar-fill" class="fill thirst"></div></div>
   </div>
 
-  <!-- PANTALLA DE INICIO / REGISTRO (MODO LANZAMIENTO: TODOS INICIAN NV 1) -->
+  <!-- PANTALLA DE INICIO / REGISTRO -->
   <div id="auth-screen" class="overlay-screen">
     <div class="auth-card">
       <div class="brand-flags">
@@ -92,6 +91,7 @@
           <span id="hud-faction-dot" class="faction-dot"></span>
           <span id="hud-name">Jugador</span>
           <span id="hud-verified" class="verified hidden">✓</span>
+          <span id="hud-cop-badge" class="cop-badge hidden">👮</span>
           <span id="hud-wanted" class="wanted hidden">🚨 BUSCADO</span>
         </div>
         <div class="money-row">
@@ -112,6 +112,7 @@
         <div id="hud-zone" class="zone-chip">📍 Pueblo · Av. Principal</div>
         <div id="hud-time" class="time-chip">☀️ 12:00</div>
         <div class="flag-status" id="hud-flag-status">🏳️ Puente libre</div>
+        <div id="hud-mission" class="mission-chip hidden">📦 Misión activa</div>
         <div class="hud-actions">
           <button class="icon-btn" onclick="Game.cycleCamera()" title="Cámara">🎥 <span id="cam-label">N</span></button>
           <button class="icon-btn" onclick="PhoneUI.open()" title="Teléfono">📱</button>
@@ -123,6 +124,7 @@
     <div id="quick-actions">
       <button class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
       <button id="btn-spawn-car" class="mini-btn hidden" onclick="Game.toggleMyCar()">🚙 Sacar mi carro</button>
+      <button id="btn-store-car" class="mini-btn hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar en garaje</button>
       <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
       <button id="btn-attack" class="mini-btn danger hidden" onclick="Game.useWeapon()">⚔️ Atacar</button>
     </div>
@@ -162,6 +164,7 @@
       </div>
       <div class="phone-tabs">
         <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Muro</button>
+        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">Ciudad</button>
         <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">Amigos</button>
         <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
         <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
@@ -171,13 +174,13 @@
     </div>
   </div>
 
-  <!-- PANTALLA DE MUERTE (SIN CERRAR SESIÓN) -->
+  <!-- PANTALLA DE MUERTE / CAPTURA -->
   <div id="death-screen" class="overlay-screen hidden">
     <div class="death-card">
-      <h2>💀 CAÍSTE INCONSCIENTE</h2>
+      <h2 id="death-title">💀 CAÍSTE INCONSCIENTE</h2>
       <p id="death-summary">Te llevaron de urgencias al hospital.</p>
-      <p class="death-sub">Pierdes el 20% del efectivo, pero conservas tu nivel, XP, fuerza, casa, carro y contactos.</p>
-      <button class="btn-primary danger-bg" onclick="Game.respawnAtHospital()">🏥 Reaparecer en el Hospital</button>
+      <p id="death-sub" class="death-sub">Pierdes el 20% del efectivo, pero conservas tu nivel, XP, fuerza, casa, garaje y contactos.</p>
+      <button id="death-btn" class="btn-primary danger-bg" onclick="Game.respawnAfterDown()">🏥 Reaparecer</button>
     </div>
   </div>
 
