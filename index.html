@@ -2,142 +2,183 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Dos Banderas 3D</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Dos Banderas — Rol 3D</title>
+  <link rel="stylesheet" href="style.css" />
+
   <!-- Three.js -->
-  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
-  <!-- Firebase (compat para uso directo sin compilador) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <!-- Firebase Compat (Realtime Database) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 </head>
 <body>
-
-
-  <script>
-  window.addEventListener("error", e => {
-    alert("ERROR: " + e.message + " (línea " + e.lineno + ")");
-  });
-</script>
-
-
-  
-  <!-- Pantalla de inicio / Registro -->
-  <div id="auth-screen" class="modal">
-    <div class="modal-card auth-card">
-      <h1>🚩 Dos Banderas 3D</h1>
-      <p class="subtitle">Supervivencia, política y ciudad viva.</p>
-      <input type="text" id="reg-name" placeholder="Tu nombre de usuario" maxlength="16" />
-      <label class="field-label">Ciudad / Facción:</label>
-      <select id="reg-faction">
-        <option value="pueblo">Ciudad del Pueblo (El Profe)</option>
-        <option value="orden">Ciudad del Orden (Abele)</option>
-      </select>
-      <label class="field-label">Rol de prueba:</label>
-      <select id="reg-role">
-        <option value="ciudadano">Ciudadano Nv.1 ($50.000)</option>
-        <option value="calle">Ciudadano Nv.6 (Ya puede robar carros)</option>
-        <option value="lider_pueblo">Líder Verificado: El Profe ($5.000.000)</option>
-        <option value="lider_orden">Líder Verificado: Abele ($5.000.000)</option>
-      </select>
-      <button id="start-game-btn" class="btn-primary">Entrar a la ciudad</button>
-    </div>
-  </div>
-
-  <!-- Pantalla de muerte -->
-  <div id="death-screen" class="modal hidden">
-    <div class="modal-card auth-card">
-      <h2 style="color:#ef4444;">💀 Has muerto</h2>
-      <p class="subtitle">Perdiste todo tu dinero, propiedades, carros y progreso.</p>
-      <button id="respawn-btn" class="btn-danger">Empezar de cero</button>
-    </div>
-  </div>
-
-  <!-- HUD Superior -->
-  <header id="hud" class="hidden">
-    <div class="hud-row">
-      <span id="hud-city">🟡 Pueblo</span>
-      <span>Nv.<b id="hud-level">1</b></span>
-      <span>💰 $<b id="hud-money">50.000</b></span>
-      <span>👑 <b id="hud-power">0</b></span>
-    </div>
-    <div class="hud-row bars">
-      <span>❤️<b id="hud-hp">100</b></span>
-      <span>🍗<b id="hud-hunger">100</b></span>
-      <span>💧<b id="hud-thirst">100</b></span>
-      <span>⚡<b id="hud-energy">100</b></span>
-      <span>💪<b id="hud-strength">10</b></span>
-      <span id="hud-time">☀️ Día</span>
-    </div>
-  </header>
-
-  <!-- Contenedor 3D -->
+  <!-- Canvas 3D -->
   <div id="game-container"></div>
 
-  <!-- Globo de texto flotante -->
-  <div id="speech-bubble" class="hidden"></div>
+  <!-- Capa de etiquetas 2D proyectadas (nombres y burbujas de chat) -->
+  <div id="labels-layer"></div>
 
-  <!-- Botón de acción contextual -->
-  <button id="action-btn" class="hidden">Interactuar</button>
+  <!-- Destello de daño -->
+  <div id="damage-flash"></div>
 
-  <!-- Notificación rápida -->
+  <!-- Notificación Toast -->
   <div id="toast" class="hidden"></div>
 
-  <!-- Controles táctiles (Joystick circular + Botones) -->
-  <div id="controls" class="hidden">
-    <div id="joystick-base">
-      <div id="joystick-knob"></div>
+  <!-- PANTALLA DE INICIO / REGISTRO / LOGIN -->
+  <div id="auth-screen" class="overlay-screen">
+    <div class="auth-card">
+      <div class="brand-flags">
+        <span class="flag-yellow"></span>
+        <span class="flag-blue"></span>
+      </div>
+      <h1>DOS BANDERAS</h1>
+      <p class="subtitle">Rol multijugador 3D en tiempo real</p>
+
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active" onclick="AuthUI.switchTab('login')">Entrar</button>
+        <button id="tab-register" class="auth-tab" onclick="AuthUI.switchTab('register')">Crear Cuenta</button>
+      </div>
+
+      <div class="form-group">
+        <label>Usuario (sin espacios)</label>
+        <input id="auth-user" type="text" maxlength="16" placeholder="Ej: JuanPerez" autocomplete="username" />
+      </div>
+
+      <div class="form-group">
+        <label>Contraseña</label>
+        <input id="auth-pass" type="password" maxlength="24" placeholder="Mínimo 4 caracteres" autocomplete="current-password" />
+      </div>
+
+      <div id="register-fields" class="hidden">
+        <div class="form-group">
+          <label>Facción / Ciudad</label>
+          <div class="faction-select">
+            <button type="button" class="faction-btn pueblo selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">
+              <strong>Pueblo</strong>
+              <small>Oeste · Amarillo</small>
+            </button>
+            <button type="button" class="faction-btn orden" data-faction="orden" onclick="AuthUI.selectFaction('orden')">
+              <strong>Orden</strong>
+              <small>Este · Azul</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Rol Inicial</label>
+          <select id="auth-role">
+            <option value="ciudadano">Ciudadano (Nv 1 · $15.000)</option>
+            <option value="calle">Ciudadano de Calle (Nv 6 · Fuerza 25 · $60.000)</option>
+            <option value="lider">Líder de Facción ✓ (Nv 10 · $5.000.000)</option>
+          </select>
+        </div>
+      </div>
+
+      <p id="auth-error" class="auth-error hidden"></p>
+      <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
+    </div>
+  </div>
+
+  <!-- HUD PRINCIPAL -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-left">
+        <div class="player-badge">
+          <span id="hud-faction-dot" class="faction-dot"></span>
+          <span id="hud-name">Jugador</span>
+          <span id="hud-verified" class="verified hidden">✓</span>
+          <span id="hud-wanted" class="wanted hidden">🚨 BUSCADO</span>
+        </div>
+        <div class="money-row">
+          <span id="hud-money">$0</span>
+          <span class="pill">Nv <b id="hud-level">1</b></span>
+          <span class="pill">Fza <b id="hud-str">10</b></span>
+          <span class="pill">Pod <b id="hud-power">0</b></span>
+        </div>
+        <div class="bars-grid">
+          <div class="bar-wrap"><span class="bar-lbl">❤️</span><div class="bar"><div id="bar-hp" class="fill hp"></div></div></div>
+          <div class="bar-wrap"><span class="bar-lbl">🍔</span><div class="bar"><div id="bar-hunger" class="fill hunger"></div></div></div>
+          <div class="bar-wrap"><span class="bar-lbl">💧</span><div class="bar"><div id="bar-thirst" class="fill thirst"></div></div></div>
+          <div class="bar-wrap"><span class="bar-lbl">⚡</span><div class="bar"><div id="bar-energy" class="fill energy"></div></div></div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div id="hud-zone" class="zone-chip">📍 Pueblo</div>
+        <div id="hud-time" class="time-chip">☀️ 12:00</div>
+        <div class="flag-status" id="hud-flag-status">🏳️ Puente libre</div>
+        <div class="hud-actions">
+          <button class="icon-btn" onclick="Game.cycleCamera()" title="Cámara">🎥 <span id="cam-label">N</span></button>
+          <button class="icon-btn" onclick="PhoneUI.open()" title="Teléfono">📱</button>
+          <button class="icon-btn" onclick="Game.openChatPrompt()" title="Hablar">💬</button>
+        </div>
+      </div>
     </div>
 
+    <!-- Botón de acción rápida (dormir en la calle o bajar del auto) -->
     <div id="quick-actions">
-      <button id="run-btn" class="round-btn" title="Caminar / Correr">🚶</button>
-      <button id="cam-btn" class="round-btn" title="Cambiar cámara">🎥</button>
-      <button id="sleep-street-btn" class="round-btn" title="Dormir en la calle">🛌</button>
-      <button id="open-chat-btn" class="round-btn" title="Hablar cerca">💬</button>
-      <button id="open-phone-btn" class="round-btn" title="Celular">📱</button>
+      <button id="btn-sleep-street" class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
+      <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
     </div>
+
+    <!-- Botón contextual de proximidad -->
+    <button id="interact-btn" class="hidden" onclick="Game.interact()">
+      <span id="interact-icon">⚡</span>
+      <span id="interact-text">Interactuar</span>
+    </button>
+
+    <!-- CONTROLES TÁCTILES -->
+    <div id="joystick-zone">
+      <div id="joystick-base">
+        <div id="joystick-stick"></div>
+      </div>
+    </div>
+
+    <div id="camera-drag-zone"></div>
+
+    <button id="btn-sprint" class="sprint-btn">CORRER</button>
   </div>
 
-  <!-- Barra de chat de proximidad -->
-  <div id="chat-bar" class="hidden">
-    <input type="text" id="chat-input" placeholder="Habla a los que estén cerca..." maxlength="50" />
-    <button id="send-chat-btn">Enviar</button>
-    <button id="close-chat-btn">✕</button>
-  </div>
-
-  <!-- Modal de interacción -->
-  <div id="interaction-modal" class="modal hidden">
+  <!-- MODAL DE INTERACCIÓN -->
+  <div id="action-modal" class="modal hidden">
     <div class="modal-card">
-      <h3 id="modal-title">Lugar</h3>
-      <div id="modal-body"></div>
-      <button id="close-modal-btn" class="btn-secondary">Cerrar</button>
+      <div class="modal-header">
+        <h3 id="modal-title">Lugar</h3>
+        <button class="close-btn" onclick="Game.closeModal()">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
     </div>
   </div>
 
-  <!-- Celular dentro del juego -->
-  <div id="phone-modal" class="phone-frame hidden">
-    <div class="phone-header">
-      <span>📱 Dos Banderas OS</span>
-      <button id="close-phone-btn">✕</button>
-    </div>
-    <div class="phone-tabs">
-      <button class="tab-btn active" data-tab="social">Muro</button>
-      <button class="tab-btn" data-tab="map">Mapa</button>
-      <button class="tab-btn" data-tab="calls">Cerca</button>
-      <button class="tab-btn" data-tab="wallet">Banco</button>
-    </div>
-    <div id="phone-body"></div>
-    <div id="phone-composer" class="hidden">
-      <input type="text" id="post-input" placeholder="Publica en el muro..." maxlength="80" />
-      <button id="send-post-btn">Publicar</button>
+  <!-- TELÉFONO MÓVIL (RED SOCIAL, GPS, BANCO, INVENTARIO) -->
+  <div id="phone-modal" class="modal hidden">
+    <div class="phone-frame">
+      <div class="phone-header">
+        <span>📱 Teléfono</span>
+        <button class="close-btn" onclick="PhoneUI.close()">✕</button>
+      </div>
+      <div class="phone-tabs">
+        <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Muro</button>
+        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
+        <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
+        <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">Banco</button>
+      </div>
+      <div id="phone-content" class="phone-content"></div>
     </div>
   </div>
 
-  <script src="js/config.js"></script>
-  <script src="js/state.js"></script>
-  <script src="js/firebase.js"></script>
-  <script src="js/phone.js"></script>
-  <script src="js/world3d.js"></script>
-  <script src="js/main.js"></script>
+  <!-- PANTALLA DE MUERTE HARDCORE -->
+  <div id="death-screen" class="overlay-screen hidden">
+    <div class="death-card">
+      <h2>💀 HAS MUERTO</h2>
+      <p>Tu energía vital llegó a cero en Dos Banderas.</p>
+      <p class="death-sub">Puedes reaparecer en el hospital de tu ciudad.</p>
+      <button class="btn-primary danger-bg" onclick="location.reload()">Reaparecer</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
