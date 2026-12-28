@@ -12,6 +12,16 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
+
+
+  <script>
+  window.addEventListener("error", e => {
+    alert("ERROR: " + e.message + " (línea " + e.lineno + ")");
+  });
+</script>
+
+
+  
   <!-- Pantalla de inicio / Registro -->
   <div id="auth-screen" class="modal">
     <div class="modal-card auth-card">
