@@ -44,8 +44,8 @@ const World3D = {
     this.sunLight = new THREE.DirectionalLight(0xffffff, 0.95);
     this.sunLight.position.set(25, 40, 20);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    this.sunLight.shadowMap.width = 1024;
+    this.sunLight.shadowMap.height = 1024;
     this.scene.add(this.sunLight);
 
     // Suelo
@@ -348,10 +348,18 @@ const World3D = {
     return g;
   },
 
-  updateCamera(targetMesh) {
+  updateCamera(targetMesh, isMoving, manualCamActive) {
+    // Si estás caminando y no estás moviendo la cámara con el dedo,
+    // la cámara se alinea suavemente detrás de la espalda del muñeco
+    if (isMoving && !manualCamActive) {
+      let diff = targetMesh.rotation.y - this.camYawOffset;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.camYawOffset += diff * 0.035;
+    }
+
     const dist = state.cameraMode === 0 ? 8.5 : state.cameraMode === 1 ? 22 : 4.2;
     const height = state.cameraMode === 0 ? 4.2 : state.cameraMode === 1 ? 18 : 2.1;
-    // La cámara usa su propio ángulo independiente (this.camYawOffset)
     const angle = this.camYawOffset;
 
     const desired = new THREE.Vector3(
@@ -362,10 +370,11 @@ const World3D = {
 
     this.camera.position.lerp(desired, 0.14);
 
+    // Mira un poco adelante del muñeco para ver bien con qué te puedes estrellar
     const lookTarget = new THREE.Vector3(
-      targetMesh.position.x,
+      targetMesh.position.x + Math.sin(angle) * 2.0,
       targetMesh.position.y + 1.5,
-      targetMesh.position.z
+      targetMesh.position.z + Math.cos(angle) * 2.0
     );
     this.camera.lookAt(lookTarget);
   }
