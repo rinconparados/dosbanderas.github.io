@@ -297,25 +297,36 @@ function animate() {
   const target = state.inCar ? World3D.parkedCar : World3D.playerMesh;
   const speed = state.inCar ? 0.55 : (state.isRunning ? 0.26 : 0.14);
 
-  const movingForward = -joy.y;
-  const turnAmount = joy.x;
-  const moving = Math.abs(movingForward) > 0.1 || Math.abs(turnAmount) > 0.1;
+  const joyLen = Math.hypot(joy.x, joy.y);
+  const moving = joyLen > 0.1;
 
-  // Ángulo real hacia donde apunta la cámara en este momento
-  const camAngle = target.rotation.y + World3D.camYawOffset;
+  if (moving) {
+    // Dirección hacia adelante y derecha según hacia donde esté mirando la cámara
+    const forwardX = Math.sin(World3D.camYawOffset);
+    const forwardZ = Math.cos(World3D.camYawOffset);
+    const rightX = -forwardZ;
+    const rightZ = forwardX;
 
-  if (Math.abs(turnAmount) > 0.08) {
-    target.rotation.y -= turnAmount * 0.055;
-  }
+    // Vector real de movimiento 360° (funciona en cualquier diagonal y en círculo)
+    const inputX = joy.x;
+    const inputY = -joy.y;
+    let moveX = rightX * inputX + forwardX * inputY;
+    let moveZ = rightZ * inputX + forwardZ * inputY;
 
-  if (Math.abs(movingForward) > 0.08) {
-    // Alinea al personaje con la dirección de la cámara y camina hacia allá
-    target.rotation.y = camAngle;
-    World3D.camYawOffset = 0;
+    const mag = Math.hypot(moveX, moveZ) || 1;
+    moveX /= mag;
+    moveZ /= mag;
 
-    const moveStep = movingForward * speed;
-    target.position.x += Math.sin(target.rotation.y) * moveStep;
-    target.position.z += Math.cos(target.rotation.y) * moveStep;
+    // Mueve al muñeco en esa dirección exacta
+    target.position.x += moveX * speed * Math.min(1, joyLen);
+    target.position.z += moveZ * speed * Math.min(1, joyLen);
+
+    // Gira suavemente el cuerpo del muñeco hacia la dirección en la que camina
+    const targetAngle = Math.atan2(moveX, moveZ);
+    let diff = targetAngle - target.rotation.y;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    target.rotation.y += diff * 0.2;
   }
 
   if (!state.inCar) World3D.animateWalk(moving, state.isRunning);
