@@ -19,7 +19,7 @@
   <div id="damage-flash"></div>
   <div id="toast" class="hidden"></div>
 
-  <!-- Barra minimalista de acción (Comer 3s / Beber 3s / Obra 5s / Pesca 8s) -->
+  <!-- Barra minimalista de acción (Comer 3s / Beber 3s / Obra 5s / Cultivo 5s / Pesca 8s) -->
   <div id="action-bar-wrap" class="hidden">
     <div id="action-bar-label">⏳ Acción...</div>
     <div class="bar"><div id="action-bar-fill" class="fill thirst"></div></div>
@@ -76,7 +76,7 @@
             </button>
           </div>
         </div>
-        <p class="launch-note">🚀 Todos los nuevos ciudadanos inician en <b>Nivel 1</b> con <b>$15.000</b>.</p>
+        <p class="launch-note">🚀 Nuevos ciudadanos inician en <b>Nivel 1</b> con <b>$15.000</b>.</p>
       </div>
 
       <p id="auth-error" class="auth-error hidden"></p>
@@ -124,6 +124,7 @@
       <button class="mini-btn" onclick="Game.sleepStreet()">😴 Dormir calle</button>
       <button id="btn-spawn-car" class="mini-btn hidden" onclick="Game.toggleMyCar()">🚙 Sacar mi carro</button>
       <button id="btn-exit-car" class="mini-btn danger hidden" onclick="Game.exitVehicle()">🚗 Bajar del carro</button>
+      <button id="btn-attack" class="mini-btn danger hidden" onclick="Game.useWeapon()">⚔️ Atacar</button>
     </div>
 
     <button id="interact-btn" class="hidden" onclick="Game.interact()">
