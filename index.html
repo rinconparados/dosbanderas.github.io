@@ -5,8 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Dos Banderas 3D</title>
   <link rel="stylesheet" href="css/style.css" />
-  <!-- Motor 3D Three.js -->
+  <!-- Three.js -->
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <!-- Firebase (compat para uso directo sin compilador) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
   <!-- Pantalla de inicio / Registro -->
@@ -31,7 +34,7 @@
     </div>
   </div>
 
-  <!-- Pantalla de muerte (pierde todo) -->
+  <!-- Pantalla de muerte -->
   <div id="death-screen" class="modal hidden">
     <div class="modal-card auth-card">
       <h2 style="color:#ef4444;">💀 Has muerto</h2>
@@ -40,13 +43,13 @@
     </div>
   </div>
 
-  <!-- HUD Superior (Vitales + Estatus) -->
+  <!-- HUD Superior -->
   <header id="hud" class="hidden">
     <div class="hud-row">
       <span id="hud-city">🟡 Pueblo</span>
       <span>Nv.<b id="hud-level">1</b></span>
       <span>💰 $<b id="hud-money">50.000</b></span>
-      <span>👑 Poder <b id="hud-power">0</b></span>
+      <span>👑 <b id="hud-power">0</b></span>
     </div>
     <div class="hud-row bars">
       <span>❤️<b id="hud-hp">100</b></span>
@@ -54,13 +57,14 @@
       <span>💧<b id="hud-thirst">100</b></span>
       <span>⚡<b id="hud-energy">100</b></span>
       <span>💪<b id="hud-strength">10</b></span>
+      <span id="hud-time">☀️ Día</span>
     </div>
   </header>
 
   <!-- Contenedor 3D -->
   <div id="game-container"></div>
 
-  <!-- Globo de texto en pantalla -->
+  <!-- Globo de texto flotante -->
   <div id="speech-bubble" class="hidden"></div>
 
   <!-- Botón de acción contextual -->
@@ -69,16 +73,15 @@
   <!-- Notificación rápida -->
   <div id="toast" class="hidden"></div>
 
-  <!-- Controles táctiles -->
+  <!-- Controles táctiles (Joystick circular + Botones) -->
   <div id="controls" class="hidden">
-    <div id="dpad">
-      <button data-dir="up" class="d-btn up">▲</button>
-      <button data-dir="left" class="d-btn left">◄</button>
-      <button data-dir="right" class="d-btn right">►</button>
-      <button data-dir="down" class="d-btn down">▼</button>
+    <div id="joystick-base">
+      <div id="joystick-knob"></div>
     </div>
 
     <div id="quick-actions">
+      <button id="run-btn" class="round-btn" title="Caminar / Correr">🚶</button>
+      <button id="cam-btn" class="round-btn" title="Cambiar cámara">🎥</button>
       <button id="sleep-street-btn" class="round-btn" title="Dormir en la calle">🛌</button>
       <button id="open-chat-btn" class="round-btn" title="Hablar cerca">💬</button>
       <button id="open-phone-btn" class="round-btn" title="Celular">📱</button>
@@ -92,7 +95,7 @@
     <button id="close-chat-btn">✕</button>
   </div>
 
-  <!-- Modal de interacción (Tienda / Hotel / Hospital / Parque) -->
+  <!-- Modal de interacción -->
   <div id="interaction-modal" class="modal hidden">
     <div class="modal-card">
       <h3 id="modal-title">Lugar</h3>
@@ -109,6 +112,7 @@
     </div>
     <div class="phone-tabs">
       <button class="tab-btn active" data-tab="social">Muro</button>
+      <button class="tab-btn" data-tab="map">Mapa</button>
       <button class="tab-btn" data-tab="calls">Cerca</button>
       <button class="tab-btn" data-tab="wallet">Banco</button>
     </div>
@@ -121,6 +125,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/state.js"></script>
+  <script src="js/firebase.js"></script>
   <script src="js/phone.js"></script>
   <script src="js/world3d.js"></script>
   <script src="js/main.js"></script>
