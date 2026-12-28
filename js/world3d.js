@@ -116,7 +116,6 @@ const World3D = {
     });
   },
 
-  // Modelo humano más realista (cabeza, pelo, ojos, cuello, torso, hombros, rodillas, zapatos)
   createHumanMesh(shirtColor) {
     const group = new THREE.Group();
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c });
@@ -125,18 +124,15 @@ const World3D = {
     const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
     const shoeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
 
-    // Cabeza redondeada
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), skinMat);
     head.position.y = 1.78;
     head.castShadow = true;
     group.add(head);
 
-    // Pelo
     const hair = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12, 0, Math.PI * 2, 0, Math.PI / 1.8), hairMat);
     hair.position.set(0, 1.81, -0.02);
     group.add(hair);
 
-    // Ojos
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
     [-0.08, 0.08].forEach(ex => {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), eyeMat);
@@ -144,23 +140,19 @@ const World3D = {
       group.add(eye);
     });
 
-    // Cuello
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.14, 10), skinMat);
     neck.position.y = 1.56;
     group.add(neck);
 
-    // Torso con forma más humana
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.64, 0.26), shirtMat);
     torso.position.y = 1.22;
     torso.castShadow = true;
     group.add(torso);
 
-    // Cadera
     const hip = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.25), pantsMat);
     hip.position.y = 0.85;
     group.add(hip);
 
-    // Brazos con pivote en el hombro
     const makeArm = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.34, 1.48, 0);
@@ -175,7 +167,6 @@ const World3D = {
       return pivot;
     };
 
-    // Piernas con pivote en la cadera + zapato
     const makeLeg = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.14, 0.8, 0);
@@ -357,10 +348,9 @@ const World3D = {
     return g;
   },
 
-  // La cámara gira detrás del jugador cuando voltea (y permite mirar a los lados)
   updateCamera(targetMesh) {
-    const dist = state.cameraMode === 0 ? 10 : state.cameraMode === 1 ? 22 : 4.5;
-    const height = state.cameraMode === 0 ? 5.2 : state.cameraMode === 1 ? 18 : 2.3;
+    const dist = state.cameraMode === 0 ? 8.5 : state.cameraMode === 1 ? 22 : 4.2;
+    const height = state.cameraMode === 0 ? 4.2 : state.cameraMode === 1 ? 18 : 2.1;
     const angle = targetMesh.rotation.y + this.camYawOffset;
 
     const desired = new THREE.Vector3(
@@ -368,8 +358,14 @@ const World3D = {
       targetMesh.position.y + height,
       targetMesh.position.z - Math.cos(angle) * dist
     );
-    this.camera.position.lerp(desired, 0.12);
-    const lookTarget = targetMesh.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+
+    this.camera.position.lerp(desired, 0.15);
+
+    const lookTarget = new THREE.Vector3(
+      targetMesh.position.x + Math.sin(angle) * 2.5,
+      targetMesh.position.y + 1.5,
+      targetMesh.position.z + Math.cos(angle) * 2.5
+    );
     this.camera.lookAt(lookTarget);
   }
 };
