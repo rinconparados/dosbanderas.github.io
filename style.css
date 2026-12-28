@@ -234,9 +234,10 @@ html, body {
 .action-item small { color: #94a3b8; font-size: 12px; }
 .action-btn {
   background: #2563eb; color: #fff; border: none; border-radius: 10px;
-  padding: 8px 12px; font-weight: 700; font-size: 12px; white-space: nowrap;
+  padding: 8px 10px; font-weight: 700; font-size: 11px; white-space: nowrap;
 }
 .action-btn.dark { background: #7f1d1d; }
+.btn-group { display: flex; gap: 4px; flex-direction: column; }
 
 .phone-tabs { display: grid; grid-template-columns: repeat(5, 1fr); background: #0b1120; border-bottom: 1px solid rgba(255,255,255,0.1); }
 .phone-tab { background: transparent; color: #94a3b8; border: none; padding: 10px 2px; font-size: 11px; font-weight: 700; }
