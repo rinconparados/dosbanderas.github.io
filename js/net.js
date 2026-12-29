@@ -1,6 +1,6 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES EN TIEMPO REAL Y BAJO PING */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, TODAS LAS ENTIDADES EN VIVO, DISPAROS Y EVENTO AUTOMÁTICO */
 const NetSync = {
-  db: null, enabled: false,
+  db: null, enabled: false, _discSet: false,
 
   init() {
     try {
@@ -10,6 +10,7 @@ const NetSync = {
       this.listenServerTime();
       this.listenHost();
       this.listenEntities();
+      this.listenShots();
       this.listenPosts();
       this.listenPlayers();
       this.listenUsers();
@@ -29,7 +30,6 @@ const NetSync = {
     });
   },
 
-  // Host automático: el primero conectado mueve patrullas, vacas y carros NPC
   listenHost() {
     const hostRef = this.db.ref("world/host");
     hostRef.on("value", snap => {
@@ -62,26 +62,31 @@ const NetSync = {
     }
   },
 
+  /* Host sube TODAS las entidades móviles para que todos vean lo mismo en vivo */
   pushEntities() {
     if (!this.enabled || !state.isHost || !window.World3D) return;
     const payload = {
       cars: {},
       policeCars: {},
       policeBots: {},
+      npcs: {},
       cows: {},
       bulls: {},
       dogs: {},
       ts: serverNow()
     };
     World3D.traffic.forEach(c => {
-      if (!c.id || c.driver) return; // Si un jugador lo maneja, él mismo sincroniza su posición
+      if (!c.id || c.driver || c.saved) return;
       payload.cars[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), p: c.parked ? 1 : 0 };
     });
     World3D.policeCars.forEach(pc => {
       payload.policeCars[pc.id] = { x: r1(pc.mesh.position.x), z: r1(pc.mesh.position.z), r: r1(pc.mesh.rotation.y), d: pc.dead ? 1 : 0, h: pc.hp };
     });
     World3D.policeBots.forEach(pb => {
-      payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), d: pb.dead ? 1 : 0, h: pb.hp };
+      payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), r: r1(pb.mesh.rotation.y), d: pb.dead ? 1 : 0, h: pb.hp };
+    });
+    World3D.npcs.forEach(n => {
+      payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
     });
     World3D.cows.forEach(c => {
       payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y) };
@@ -90,8 +95,7 @@ const NetSync = {
       payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
     });
     World3D.streetDogs.forEach(d => {
-      if (d.tamed) return;
-      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y) };
+      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
     });
     this.db.ref("world/entities").set(payload);
   },
@@ -104,16 +108,36 @@ const NetSync = {
     });
   },
 
-  updateDrivenCar(carId, x, z, rotY, parked = false) {
+  updateDrivenCar(carId, x, z, rotY, parked = false, sold = false) {
     if (!this.enabled || !carId) return;
+    if (sold) {
+      this.db.ref("world/entities/cars/" + carId).update({ sold: 1, drv: null, p: 0 });
+      return;
+    }
     this.db.ref("world/entities/cars/" + carId).update({
-      x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId
+      x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId, sold: 0
     });
   },
 
   updateEntityDamage(group, id, hp, dead) {
     if (!this.enabled || !id) return;
     this.db.ref(`world/entities/${group}/${id}`).update({ h: hp, d: dead ? 1 : 0 });
+  },
+
+  /* Disparos sincronizados en vivo (todos ven el rayo amarillo) */
+  broadcastShot(x, z, rotY) {
+    if (!this.enabled || !state.playerId) return;
+    this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), ts: serverNow() });
+  },
+
+  listenShots() {
+    this.db.ref("shots").limitToLast(10).on("child_added", snap => {
+      const s = snap.val();
+      if (!s || !state.started) return;
+      if (s.by === state.playerId) return;
+      if (serverNow() - (s.ts || 0) > 2500) return;
+      if (window.World3D) World3D.spawnTracer(s.x, s.z, s.r);
+    });
   },
 
   listenUsers() {
@@ -170,18 +194,19 @@ const NetSync = {
     const activeChat = bubble && (serverNow() - bubble.ts < 8000) ? bubble : null;
     const chatStr = activeChat ? activeChat.text : "";
     const carId = state.inVehicle?.id || "";
+    const hasDog = state.player.hasDog ? 1 : 0;
     const rx = r1(x), rz = r1(z), rr = r1(rotY);
 
-    // Solo envía si cambió algo (ahorra ancho de banda y mejora ping)
     const lp = state.lastSentPos;
-    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car) return;
-    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId };
+    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car && hasDog === lp.dog) return;
+    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId, dog: hasDog };
 
     const ref = this.db.ref("players/" + state.playerId);
     ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
       isPolice: !!state.player.isPolice, power: state.player.power || 0,
+      hasDog,
       x: rx, z: rz, rotY: rr, carId,
       chat: chatStr, chatTs: activeChat ? activeChat.ts : 0,
       ts: serverNow()
@@ -190,6 +215,21 @@ const NetSync = {
       this._discSet = true;
       ref.onDisconnect().remove();
     }
+  },
+
+  /* Evento automático en el puente (solo el Host lo genera si no hay uno activo) */
+  spawnWorldEvent() {
+    if (!this.enabled || !state.isHost) return;
+    const ev = {
+      x: 0,
+      z: 0,
+      reward: 35000,
+      claimed: false,
+      claimedBy: null,
+      expiresAt: serverNow() + 90000
+    };
+    this.db.ref("world/event").set(ev);
+    this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $35.000 apareció en el puente!" });
   },
 
   listenWorldEvent() {
