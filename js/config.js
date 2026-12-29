@@ -18,8 +18,8 @@ const GAME_CONFIG = {
 };
 
 const RADIO_STATIONS = [
-  { id: 0, name: "Reggaetón", src: "assets/audio/reggaeton.mp3", offsets: [0, 28, 64, 102, 145], bpm: 96, base: [130.81, 146.83, 164.81, 196.0], wave: "sawtooth" },
-  { id: 1, name: "Salsa", src: "assets/audio/salsa.mp3", offsets: [0, 35, 78, 118, 160], bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" }
+  { id: 0, name: "Reggaetón", src: "reggaeton.mp3", offsets: [0, 28, 64, 102, 145], bpm: 96, base: [130.81, 146.83, 164.81, 196.0], wave: "sawtooth" },
+  { id: 1, name: "Salsa", src: "salsa.mp3", offsets: [0, 35, 78, 118, 160], bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" }
 ];
 
 const FIREBASE_CONFIG = {
