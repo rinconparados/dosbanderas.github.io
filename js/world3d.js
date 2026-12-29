@@ -186,8 +186,8 @@ window.World3D = {
           this.scene.add(sL, sR);
         }
 
-        // Doble semáforo: uno para cada sentido mirando hacia donde vienen los carros
         const pz = iz === 0 ? 8.2 : 6.0;
+        const bulbs = [];
         [[ix + 5.8, -pz, 1], [ix - 5.8, pz, -1]].forEach(([sx, sz, faceDir]) => {
           const post = new THREE.Mesh(postGeo, postMat);
           post.position.set(sx, 2.6, sz);
@@ -198,9 +198,10 @@ window.World3D = {
           const gLight = new THREE.Mesh(bulbGeo, this.trafficMats.green);
           gLight.position.set(sx + faceDir * 0.28, 4.65, sz);
           this.scene.add(post, box, rLight, gLight);
+          bulbs.push(rLight, gLight);
         });
 
-        this.trafficLights.push({ x: ix, z: iz });
+        this.trafficLights.push({ x: ix, z: iz, bulbs });
       });
     });
   },
@@ -289,15 +290,15 @@ window.World3D = {
       { id: "hide_5", x: 90, z: 170 }
     ];
     const geo = new THREE.CircleGeometry(3.2, 20);
-    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.88, depthWrite: false });
     coords.forEach(c => {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false });
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
       m.position.set(c.x, 0.08, c.z);
       this.scene.add(m);
       const spot = { id: c.id, x: c.x, z: c.z, mesh: m };
       this.hidingSpots.push(spot);
-      this.places.push({ id: c.id, label: "Esconderse (a pie o en carro)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 5.5 });
+      this.places.push({ id: c.id, label: "Esconderse (nadie te ve)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 4.5 });
     });
   },
 
@@ -338,16 +339,30 @@ window.World3D = {
     }
   },
 
+  /* 6 edificios de gobierno: 3 por lado enfrentados en la calle del puente */
+  buildGovernmentPair6(cx, prefix, cityTitle, govColor, polColor, hospColor, extraColor) {
+    const xs = [-11, 0, 11];
+    const topSpecs = [
+      { id: `${prefix}_gov`, label: `Gobernación ${cityTitle}`, emoji: "🏛️", type: "governor", color: govColor },
+      { id: `${prefix}_pol`, label: `Policía ${cityTitle}`, emoji: "🚔", type: "police_station", color: polColor },
+      { id: `${prefix}_hosp`, label: `Hospital ${cityTitle}`, emoji: "🏥", type: "hospital", color: hospColor }
+    ];
+    const botSpecs = [
+      { id: `${prefix}_notaria`, label: `Notaría ${cityTitle}`, emoji: "📜", type: "governor", color: extraColor },
+      { id: `${prefix}_fiscalia`, label: `Fiscalía ${cityTitle}`, emoji: "⚖️", type: "police_station", color: polColor },
+      { id: `${prefix}_clinica`, label: `Clínica ${cityTitle}`, emoji: "🩺", type: "hospital", color: hospColor }
+    ];
+    xs.forEach((ox, i) => {
+      const t = topSpecs[i];
+      this.buildBuilding(cx + ox, -14.5, t.id, t.label, t.emoji, t.type, t.color, 8.2, 6.4, 4.8);
+      const b = botSpecs[i];
+      this.buildBuilding(cx + ox, 14.5, b.id, b.label, b.emoji, b.type, b.color, 8.2, 6.4, 4.6);
+    });
+  },
+
   buildCities() {
-    // PUEBLO: Edificios de Gobierno FRENTE a la calle del puente (-47, -23)
-    this.buildBlock6(-47, -23, "p_gov", [
-      { kind: "building", id: "gov_p", label: "Gobernación Pueblo", emoji: "🏛️", type: "governor", color: 0x854d0e },
-      { kind: "building", id: "pol_p", label: "Estación Policía Pueblo", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
-      { kind: "building", id: "hosp_p", label: "Hospital Pueblo", emoji: "🏥", type: "hospital", color: 0xf8fafc },
-      { kind: "empty_lot", label: "Lote Gobierno", price: 80000 },
-      { kind: "bot_work", label: "Obra Gobierno", price: 90000 },
-      { kind: "built_house", label: "Casa Gobierno", price: 105000 }
-    ]);
+    // PUEBLO: 6 edificios de Gobierno (3 por lado enfrentados en la calle del puente)
+    this.buildGovernmentPair6(-47, "gov_p", "Pueblo", 0x854d0e, 0x1e3a8a, 0xf8fafc, 0xa16207);
 
     // PUEBLO: Atrás (-47, -69) pasan Tienda, Ferretería y Taller + lotes/casas
     this.buildBlock6(-47, -69, "p_cn", [
@@ -397,15 +412,8 @@ window.World3D = {
       ]);
     });
 
-    // ORDEN: Edificios de Gobierno FRENTE a la calle del puente (47, -23)
-    this.buildBlock6(47, -23, "o_gov", [
-      { kind: "building", id: "gov_o", label: "Gobernación Orden", emoji: "🏛️", type: "governor", color: 0x1e3a8a },
-      { kind: "building", id: "pol_o", label: "Estación Policía Orden", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
-      { kind: "building", id: "hosp_o", label: "Clínica Central", emoji: "🏥", type: "hospital", color: 0xf8fafc },
-      { kind: "empty_lot", label: "Lote Gobierno", price: 95000 },
-      { kind: "bot_work", label: "Obra Gobierno", price: 110000 },
-      { kind: "built_house", label: "Casa Gobierno", price: 125000 }
-    ]);
+    // ORDEN: 6 edificios de Gobierno (3 por lado enfrentados en la calle del puente)
+    this.buildGovernmentPair6(47, "gov_o", "Orden", 0x1e3a8a, 0x1d4ed8, 0xf8fafc, 0x0f172a);
 
     // ORDEN: Atrás (47, -69) pasan Supermercado, Ferretería y Taller + lotes/casas
     this.buildBlock6(47, -69, "o_cn", [
@@ -581,7 +589,6 @@ window.World3D = {
     sack.position.set(0.38, 2.35, -0.05); sack.visible = false;
     this.workSackMesh = sack; this.playerMesh.add(sack);
 
-    // Parlante en el hombro izquierdo
     const speaker = new THREE.Group();
     const spBody = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.95), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
     const spCone = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 10), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
@@ -1009,14 +1016,12 @@ window.World3D = {
       m.position.x += (p.x - m.position.x) * factor;
       m.position.z += (p.z - m.position.z) * factor;
       m.rotation.y = p.rotY || 0;
-      // Si está en el círculo negro (hid=1), se oculta completamente para los rivales
-      m.visible = !p.carId && !p.hid;
-      this.setHumanoidOpacity(m, p.hid ? 0.12 : 1.0);
+      m.visible = !p.carId;
+      this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
       this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk);
 
       const dm = this.otherDogMeshes[id];
       if (dm) {
-        dm.visible = !p.hid;
         dm.position.x += ((p.x + 1.6) - dm.position.x) * Math.min(1, dt * 6);
         dm.position.z += ((p.z + 1.6) - dm.position.z) * Math.min(1, dt * 6);
         dm.rotation.y = p.rotY || 0;
