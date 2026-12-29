@@ -4,150 +4,239 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Dos Banderas 3D</title>
-  <link rel="stylesheet" href="css/style.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; touch-action: none; }
+    .hidden { display: none !important; }
+    #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+    #labels-layer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+    .name-tag, .place-tag, .chat-bubble { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; font-weight: 700; text-shadow: 0 2px 4px rgba(0,0,0,0.9); }
+    .name-tag { background: rgba(15,23,42,0.75); border: 1px solid rgba(255,255,255,0.2); padding: 2px 7px; border-radius: 10px; font-size: 11px; }
+    .place-tag { background: rgba(15,23,42,0.82); border: 1px solid rgba(250,204,21,0.45); color: #fef08a; padding: 2px 8px; border-radius: 8px; font-size: 11px; }
+    .chat-bubble { background: rgba(255,255,255,0.95); color: #0f172a; padding: 4px 9px; border-radius: 12px; font-size: 12px; font-weight: 700; text-shadow: none; box-shadow: 0 4px 10px rgba(0,0,0,0.4); }
+
+    /* Auth */
+    #auth-screen { position: fixed; inset: 0; z-index: 50; background: radial-gradient(circle at top, #1e293b, #020617); display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+    .auth-card { width: 100%; max-width: 390px; background: rgba(15,23,42,0.95); border: 1px solid rgba(148,163,184,0.25); border-radius: 18px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); }
+    .auth-title { text-align: center; font-size: 24px; font-weight: 900; margin-bottom: 4px; color: #facc15; }
+    .auth-sub { text-align: center; font-size: 12px; color: #94a3b8; margin-bottom: 14px; }
+    .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+    .auth-tab { padding: 9px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #cbd5e1; font-weight: 700; cursor: pointer; }
+    .auth-tab.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 4px; font-weight: 600; }
+    .field input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 14px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .faction-btn, .gender-btn { padding: 9px; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-weight: 700; font-size: 12px; cursor: pointer; }
+    .faction-btn.selected, .gender-btn.selected { border-color: #facc15; background: rgba(250,204,21,0.18); color: #fef08a; }
+    .btn-primary { width: 100%; padding: 12px; border: none; border-radius: 12px; background: linear-gradient(135deg, #22c55e, #16a34a); color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; margin-top: 8px; }
+    #auth-error { background: rgba(239,68,68,0.2); border: 1px solid #ef4444; color: #fecaca; padding: 8px; border-radius: 8px; font-size: 12px; margin-top: 8px; text-align: center; }
+
+    /* HUD */
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    .hud-top { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .hud-card { background: rgba(15,23,42,0.82); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 7px 10px; min-width: 152px; pointer-events: auto; }
+    .hud-name-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; }
+    #hud-money { color: #4ade80; font-weight: 900; font-size: 13px; margin: 2px 0; }
+    #hud-zone { font-size: 10px; color: #fde68a; margin-bottom: 3px; }
+    #hud-wanted { font-size: 10px; color: #ef4444; font-weight: 900; animation: pulse 0.8s infinite alternate; }
+    @keyframes pulse { from { opacity: 0.5; } to { opacity: 1; } }
+    .mini-bars { display: grid; gap: 3px; margin-top: 3px; }
+    .bar-wrap { height: 5px; background: rgba(255,255,255,0.12); border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 4px; transition: width 0.2s; }
+    #bar-hp { background: #ef4444; } #bar-hunger { background: #f59e0b; } #bar-thirst { background: #38bdf8; } #bar-energy { background: #22c55e; }
+
+    .hud-right-top { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: auto; }
+    #minimap-wrap { width: 112px; height: 112px; border-radius: 50%; overflow: hidden; border: 2px solid rgba(250,204,21,0.85); box-shadow: 0 4px 14px rgba(0,0,0,0.65); background: #14532d; cursor: pointer; }
+    #minimap-canvas { width: 100%; height: 100%; display: block; pointer-events: none; }
+    .hud-time-row { display: flex; gap: 5px; align-items: center; }
+    .icon-btn { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); background: rgba(15,23,42,0.85); color: #fff; font-size: 15px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    #hud-time { font-size: 11px; font-weight: 800; background: rgba(15,23,42,0.82); padding: 4px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); }
+    #hud-gps-guide { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(14,165,233,0.92); color: #fff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 10px; }
+
+    #camera-drag-zone { position: fixed; inset: 0; z-index: 3; }
+    #joystick-zone { position: absolute; bottom: 24px; left: 22px; width: 112px; height: 112px; border-radius: 50%; background: rgba(15,23,42,0.45); border: 2px solid rgba(255,255,255,0.22); pointer-events: auto; touch-action: none; }
+    #joystick-stick { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(250,204,21,0.85); border: 2px solid #fff; pointer-events: none; }
+
+    .controls-right { position: absolute; right: 14px; bottom: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; }
+    .ctrl-row { display: flex; gap: 8px; }
+    .ctrl-btn { padding: 11px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.25); background: rgba(15,23,42,0.85); color: #fff; font-weight: 800; font-size: 12px; cursor: pointer; backdrop-filter: blur(4px); }
+    .ctrl-btn.primary { background: rgba(239,68,68,0.88); }
+    .ctrl-btn.sprint.active { background: #22c55e; color: #052e16; }
+    .ctrl-btn.car { background: rgba(37,99,235,0.9); }
+    .ctrl-btn.horn { background: rgba(245,158,11,0.92); color: #0f172a; }
+    #interact-btn { position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%); background: linear-gradient(135deg, #facc15, #f59e0b); color: #0f172a; font-weight: 900; border: none; border-radius: 14px; padding: 10px 18px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,0.45); pointer-events: auto; cursor: pointer; z-index: 12; }
+
+    #action-bar-wrap { position: absolute; bottom: 180px; left: 50%; transform: translateX(-50%); width: 220px; background: rgba(15,23,42,0.92); border: 1px solid #facc15; border-radius: 10px; padding: 6px 10px; text-align: center; }
+    #action-bar-label { font-size: 11px; font-weight: 800; margin-bottom: 4px; color: #fef08a; }
+    #action-bar-fill { height: 7px; background: #22c55e; border-radius: 6px; width: 0%; }
+
+    #toast-box { position: fixed; top: 82px; left: 50%; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 6px; pointer-events: none; align-items: center; }
+    .toast { background: rgba(15,23,42,0.94); border: 1px solid rgba(250,204,21,0.55); color: #fff; padding: 7px 14px; border-radius: 10px; font-size: 12px; font-weight: 700; box-shadow: 0 6px 18px rgba(0,0,0,0.5); }
+
+    /* Modales */
+    .modal-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(2,6,23,0.72); display: flex; align-items: center; justify-content: center; padding: 14px; }
+    .modal-card { width: 100%; max-width: 390px; max-height: 86vh; background: #0f172a; border: 1px solid #334155; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
+    .modal-header { padding: 12px 14px; border-bottom: 1px solid #1e293b; display: flex; justify-content: space-between; align-items: center; font-weight: 800; }
+    .modal-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .close-btn { background: #1e293b; color: #fff; border: none; border-radius: 8px; width: 28px; height: 28px; cursor: pointer; font-weight: 900; }
+    .action-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #1e293b; border: 1px solid #334155; padding: 9px 10px; border-radius: 10px; font-size: 12px; }
+    .action-item small { display: block; color: #94a3b8; font-size: 10px; }
+    .action-btn { background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 7px 11px; font-weight: 800; font-size: 11px; cursor: pointer; white-space: nowrap; }
+    .action-btn.danger { background: #dc2626; }
+    .mini-btn { background: #334155; color: #fff; border: none; border-radius: 6px; padding: 5px 8px; font-size: 10px; font-weight: 700; cursor: pointer; }
+
+    /* Teléfono */
+    .phone-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; padding: 6px; background: #020617; border-bottom: 1px solid #1e293b; }
+    .phone-tab { background: #1e293b; color: #cbd5e1; border: none; border-radius: 8px; padding: 6px 2px; font-size: 11px; font-weight: 800; cursor: pointer; }
+    .phone-tab.active { background: #2563eb; color: #fff; }
+    .sub-tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+    .sub-tab { flex: 1; background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 8px; padding: 6px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .sub-tab.active { background: #0284c7; color: #fff; }
+    .row-input { display: flex; gap: 6px; }
+    .row-input input { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #020617; color: #fff; font-size: 12px; }
+    .post-card { background: #1e293b; border-left: 3px solid #38bdf8; border-radius: 8px; padding: 7px 9px; font-size: 12px; }
+    .post-card.alert { border-left-color: #ef4444; background: rgba(127,29,29,0.35); }
+    .post-card.pueblo { border-left-color: #facc15; }
+    .post-meta { font-size: 10px; font-weight: 800; color: #cbd5e1; margin-bottom: 2px; }
+    .stat-box { background: #1e293b; padding: 9px; border-radius: 10px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    #gps-canvas { width: 100%; border-radius: 10px; border: 1px solid #334155; background: #14532d; }
+
+    /* Muerte */
+    #death-screen { position: fixed; inset: 0; z-index: 90; background: rgba(2,6,23,0.92); display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px; text-align: center; padding: 20px; }
+    #death-title { font-size: 28px; font-weight: 900; color: #ef4444; }
+  </style>
 </head>
 <body>
-  <div id="game-container"></div>
+  <canvas id="game-canvas"></canvas>
   <div id="labels-layer"></div>
+  <div id="camera-drag-zone"></div>
+  <div id="toast-box"></div>
 
-  <!-- Pantalla de Login / Registro -->
-  <div id="auth-screen" class="overlay">
+  <!-- AUTH -->
+  <div id="auth-screen">
     <div class="auth-card">
-      <h1>🚩 Dos Banderas 3D</h1>
-      <div class="tabs">
-        <button id="tab-login" class="active" onclick="AuthUI.switchTab('login')">Iniciar Sesión</button>
-        <button id="tab-register" onclick="AuthUI.switchTab('register')">Registrarse</button>
+      <div class="auth-title">🏴 DOS BANDERAS 3D</div>
+      <div class="auth-sub">Ciudad del Pueblo vs Ciudad del Orden</div>
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active" onclick="AuthUI.switchTab('login')">Iniciar Sesión</button>
+        <button id="tab-register" class="auth-tab" onclick="AuthUI.switchTab('register')">Registrarse</button>
       </div>
-      <input id="auth-user" type="text" placeholder="Usuario (ej. AngelZ)" />
-      <input id="auth-pass" type="password" placeholder="Contraseña" />
+      <div class="field"><label>Usuario</label><input id="auth-user" type="text" placeholder="Ej: angel99" maxlength="16" /></div>
+      <div class="field"><label>Contraseña</label><input id="auth-pass" type="password" placeholder="Mínimo 4 caracteres" /></div>
       <div id="register-fields" class="hidden">
-        <div class="row-select">
-          <button class="faction-btn selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">🟡 Pueblo</button>
-          <button class="faction-btn" data-faction="orden" onclick="AuthUI.selectFaction('orden')">🔵 Orden</button>
+        <div class="field">
+          <label>Ciudad / Facción</label>
+          <div class="btn-row">
+            <button class="faction-btn selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">🟡 El Pueblo</button>
+            <button class="faction-btn" data-faction="orden" onclick="AuthUI.selectFaction('orden')">🔵 El Orden</button>
+          </div>
         </div>
-        <div class="row-select">
-          <button class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">👨 Hombre</button>
-          <button class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">👩 Mujer</button>
+        <div class="field">
+          <label>Personaje</label>
+          <div class="btn-row">
+            <button class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">👨 Hombre</button>
+            <button class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">👩 Mujer</button>
+          </div>
         </div>
       </div>
-      <label class="remember"><input id="auth-remember" type="checkbox" checked /> Recordar sesión</label>
-      <div id="auth-error" class="error hidden"></div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;margin:6px 0;">
+        <input id="auth-remember" type="checkbox" checked /> Recordar mi sesión en este celular
+      </label>
       <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
+      <div id="auth-error" class="hidden"></div>
     </div>
   </div>
 
-  <!-- HUD del Juego -->
+  <!-- HUD -->
   <div id="hud" class="hidden">
-    <!-- Cuadro de estados SIN la bola del mapa -->
-    <div id="hud-left">
-      <div class="hud-row">
-        <strong id="hud-name">Jugador</strong>
-        <span id="hud-wanted" class="badge-wanted hidden">🚨 BUSCADO</span>
+    <div id="hud-gps-guide" class="hidden"></div>
+    <div class="hud-top">
+      <div class="hud-card">
+        <div class="hud-name-row"><span id="hud-name">Jugador</span><span>Nv.<b id="hud-level">1</b></span></div>
+        <div id="hud-money">$15.000</div>
+        <div id="hud-zone">📍 Pueblo</div>
+        <div id="hud-wanted" class="hidden">🚨 BUSCADO</div>
+        <div class="mini-bars">
+          <div class="bar-wrap"><div id="bar-hp" class="bar-fill" style="width:100%"></div></div>
+          <div class="bar-wrap"><div id="bar-hunger" class="bar-fill" style="width:100%"></div></div>
+          <div class="bar-wrap"><div id="bar-thirst" class="bar-fill" style="width:100%"></div></div>
+          <div class="bar-wrap"><div id="bar-energy" class="bar-fill" style="width:100%"></div></div>
+        </div>
       </div>
-      <div class="hud-row stats-mini">
-        <span id="hud-money">$15.000</span>
-        <span>Nv <b id="hud-level">1</b></span>
-      </div>
-      <div class="bars">
-        <div class="bar"><div id="bar-hp" class="fill hp"></div></div>
-        <div class="bar"><div id="bar-hunger" class="fill hunger"></div></div>
-        <div class="bar"><div id="bar-thirst" class="fill thirst"></div></div>
-        <div class="bar"><div id="bar-energy" class="fill energy"></div></div>
-      </div>
-      <div id="hud-zone" class="zone-text">📍 Pueblo · Av. Principal</div>
-      <div id="hud-gps-guide" class="gps-guide hidden"></div>
-    </div>
 
-    <!-- Bola del mapa AFUERA del bloque de estados (tocar para abrir mapa/GPS) -->
-    <div id="minimap-wrap" onclick="PhoneUI.open(); PhoneUI.switchTab('gps');" style="cursor:pointer;">
-      <canvas id="minimap-canvas" width="110" height="110"></canvas>
-    </div>
-
-    <!-- HUD Derecho -->
-    <div id="hud-right">
-      <div id="hud-time" class="pill">☀️ 12:00</div>
-      <div id="hud-flag-status" class="pill">🏳️ Puente libre</div>
-      <div class="top-btns">
-        <button class="icon-btn" onclick="PhoneUI.open()">📱</button>
-        <button class="icon-btn" onclick="Game.openChatPrompt()">💬</button>
-        <button class="icon-btn" onclick="Game.cycleCamera()"><span id="cam-label">N</span></button>
-        <button class="icon-btn" onclick="Game.toggleFullscreen()">⛶</button>
+      <div class="hud-right-top">
+        <div id="minimap-wrap" title="Toca para abrir mapa grande" onclick="PhoneUI.openGPS()"><canvas id="minimap-canvas" width="120" height="120"></canvas></div>
+        <div class="hud-time-row">
+          <div id="hud-time">☀️ 12:00</div>
+          <button class="icon-btn" onclick="Game.cycleCamera()"><span id="cam-label">N</span></button>
+          <button class="icon-btn" onclick="Game.toggleFullscreen()">⛶</button>
+          <button class="icon-btn" onclick="Game.openChatPrompt()">💬</button>
+          <button class="icon-btn" onclick="PhoneUI.open()">📱</button>
+        </div>
       </div>
     </div>
 
-    <!-- Controles móviles -->
-    <div id="camera-drag-zone"></div>
+    <div id="action-bar-wrap" class="hidden">
+      <div id="action-bar-label">Acción...</div>
+      <div class="bar-wrap"><div id="action-bar-fill"></div></div>
+    </div>
+
+    <button id="interact-btn" class="hidden" onclick="Game.interact()"><span id="interact-text">Interactuar</span></button>
+
     <div id="joystick-zone"><div id="joystick-stick"></div></div>
 
-    <div id="right-controls">
-      <button id="btn-spawn-car" class="ctrl-btn hidden" onclick="Game.toggleMyCar()">🚗 Mi Carro</button>
-      <button id="btn-horn" class="ctrl-btn hidden" onclick="Game.honkHorn()">📯 Pito</button>
-      <button id="btn-store-car" class="ctrl-btn hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar</button>
-      <button id="btn-exit-car" class="ctrl-btn danger hidden" onclick="Game.exitVehicle()">🚪 Bajar</button>
-      <button id="btn-sprint" class="ctrl-btn">🏃</button>
-      <button id="btn-attack" class="ctrl-btn danger">👊 Golpear</button>
-    </div>
-
-    <!-- Botón de interacción -->
-    <button id="interact-btn" class="hidden" onclick="Game.interact()">
-      <span id="interact-text">Interactuar</span>
-    </button>
-
-    <!-- Barra de acción -->
-    <div id="action-bar-wrap" class="hidden">
-      <div id="action-bar-label">Haciendo acción...</div>
-      <div class="action-bar"><div id="action-bar-fill"></div></div>
+    <div class="controls-right">
+      <div class="ctrl-row">
+        <button id="btn-horn" class="ctrl-btn horn hidden" onclick="Game.honkHorn()">📢 Pitar</button>
+        <button id="btn-spawn-car" class="ctrl-btn car hidden" onclick="Game.toggleMyCar()">🚗 Mi Carro</button>
+        <button id="btn-store-car" class="ctrl-btn car hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar</button>
+        <button id="btn-exit-car" class="ctrl-btn car hidden" onclick="Game.exitVehicle()">🚪 Bajar</button>
+      </div>
+      <div class="ctrl-row">
+        <button id="btn-sprint" class="ctrl-btn sprint">🏃 Correr</button>
+        <button id="btn-attack" class="ctrl-btn primary">👊 Golpear</button>
+      </div>
     </div>
   </div>
 
-  <!-- Teléfono -->
-  <div id="phone-modal" class="modal hidden">
-    <div class="modal-card phone-card">
-      <div class="modal-header">
-        <strong>📱 Teléfono</strong>
-        <button class="close-btn" onclick="PhoneUI.close()">✖</button>
-      </div>
+  <!-- MODAL ACCIONES -->
+  <div id="action-modal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header"><span id="modal-title">Acción</span><button class="close-btn" onclick="Game.closeModal()">✕</button></div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- TELÉFONO -->
+  <div id="phone-modal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header"><span>📱 Teléfono Dos Banderas</span><button class="close-btn" onclick="PhoneUI.close()">✕</button></div>
       <div class="phone-tabs">
         <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Red</button>
-        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
+        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">Mapa</button>
         <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">Chat</button>
         <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
         <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">Banco</button>
-        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">Info</button>
+        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">Yo</button>
       </div>
-      <div id="phone-content"></div>
+      <div id="phone-content" class="modal-body"></div>
     </div>
   </div>
 
-  <!-- Modal genérico -->
-  <div id="action-modal" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-header">
-        <strong id="modal-title">Acción</strong>
-        <button class="close-btn" onclick="Game.closeModal()">✖</button>
-      </div>
-      <div id="modal-body"></div>
-    </div>
+  <!-- PANTALLA MUERTE / CÁRCEL -->
+  <div id="death-screen" class="hidden">
+    <div id="death-title">💀 INCONSCIENTE</div>
+    <p style="font-size:13px;color:#cbd5e1;">Perdiste parte de tu dinero por atención médica o multa.</p>
+    <button class="btn-primary" style="max-width:220px;" onclick="Game.respawnAfterDown()">Reaparecer</button>
   </div>
 
-  <!-- Pantalla de muerte / cárcel -->
-  <div id="death-screen" class="overlay hidden">
-    <div class="auth-card">
-      <h2 id="death-title">💀 INCONSCIENTE</h2>
-      <button class="btn-primary" onclick="Game.respawnAfterDown()">Reaparecer</button>
-    </div>
-  </div>
-
-  <div id="toast-container"></div>
-
-  <!-- Librerías de Firebase (compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-
-  <script src="js/config.js"></script>
-  <script src="js/net.js"></script>
-  <script src="js/world3d.js"></script>
-  <script src="js/app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+  <script src="js/config.js?v=5"></script>
+  <script src="js/net.js?v=5"></script>
+  <script src="js/world3d.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>
