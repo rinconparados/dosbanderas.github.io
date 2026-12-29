@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO: LINTERNA ACTIVA, CUERDA PARA VACAS, MARTILLO Y EDIFICIOS 100% USABLES */
+/* LÓGICA DEL JUEGO: POLICÍA Y EJÉRCITO QUE PERSIGUEN, VENTA DE CARRO LIMPIA, CORRER RÁPIDO Y LINTERNA */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -395,14 +395,25 @@ const Game = {
   sellMyCar() {
     if (!state.player.ownedCar && !state.player.garagedCar && !state.inVehicle) return showToast("No tienes carro para vender");
     state.player.money += 22000;
-    state.player.ownedCar = null; state.player.garagedCar = null;
-    if (state.inVehicle?.id) NetSync.updateDrivenCar(state.inVehicle.id, -80, 3.8, 0, false);
-    if (state.myCarMesh) { World3D.scene.remove(state.myCarMesh); state.myCarMesh = null; }
-    state.inVehicle = null;
+    state.player.ownedCar = null;
+    state.player.garagedCar = null;
+
+    if (state.inVehicle) {
+      const car = state.inVehicle;
+      if (car.mesh) World3D.scene.remove(car.mesh);
+      World3D.traffic = World3D.traffic.filter(c => c !== car && c.id !== car.id);
+      if (car.id) NetSync.updateDrivenCar(car.id, -999, -999, 0, false);
+      state.inVehicle = null;
+    }
+    if (state.myCarMesh) {
+      World3D.scene.remove(state.myCarMesh);
+      state.myCarMesh = null;
+    }
+
     document.getElementById("btn-spawn-car").classList.add("hidden");
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
-    SoundFX.coin(); showToast("💸 Carro vendido (+$22.000)");
+    SoundFX.coin(); showToast("💸 Carro vendido y entregado (+$22.000)");
     this.saveProfile(); this.updateHUD(); this.closeModal();
   },
   exitVehicle() {
@@ -418,7 +429,9 @@ const Game = {
   closeModal() { if (state.miniGame) { clearInterval(state.miniGame.timer); state.miniGame = null; } document.getElementById("action-modal").classList.add("hidden"); },
   openModal(title, html) { document.getElementById("modal-title").textContent = title; document.getElementById("modal-body").innerHTML = html; document.getElementById("action-modal").classList.remove("hidden"); },
   buyProperty(id, price) {
-    if (getMyOwnedHouseId()) return showToast("Solo puedes tener 1 casa. Vende la actual al Estado primero.");
+    const ownedId = getMyOwnedHouseId();
+    const stillExists = ownedId && World3D.places.some(p => p.id === ownedId && p.type === "house");
+    if (stillExists) return showToast("Solo puedes tener 1 casa. Vende la actual al Estado primero.");
     if (state.player.money < price) return showToast(`Necesitas ${fmtCOP(price)}`);
     state.player.money -= price; state.player.power += 25;
     const prev = state.houses[id] || { progress: 0 };
@@ -703,7 +716,8 @@ function animate(now) {
   const inputMag = Math.hypot(joy.x, joy.y);
   let moveSpeed = 0;
   if (inputMag > 0.08 && !state.busyAction) {
-    moveSpeed = (state.inVehicle ? GAME_CONFIG.carSpeed : (state.sprinting ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed)) * inputMag;
+    const baseSpeed = state.inVehicle ? GAME_CONFIG.carSpeed : (state.sprinting ? GAME_CONFIG.sprintSpeed * 1.65 : GAME_CONFIG.walkSpeed);
+    moveSpeed = baseSpeed * inputMag;
     const fwdX = -Math.sin(World3D.camYawOffset), fwdZ = -Math.cos(World3D.camYawOffset);
     const rgtX = Math.cos(World3D.camYawOffset), rgtZ = -Math.sin(World3D.camYawOffset);
     const dirX = fwdX * (-joy.y) + rgtX * joy.x, dirZ = fwdZ * (-joy.y) + rgtZ * joy.x;
@@ -723,7 +737,6 @@ function animate(now) {
   World3D.workerBots.forEach(wb => World3D.animateHumanoid(wb.mesh, 0, dt, "work"));
   World3D.interpolateOtherPlayers(dt);
 
-  // Si tienes una vaca atada con la cuerda, te sigue
   if (state.tiedCow) {
     const cow = state.tiedCow;
     const dx = state.player.x - cow.mesh.position.x;
@@ -801,18 +814,51 @@ function animate(now) {
     });
   }
 
+  const isWanted = sNow < (state.player.wantedUntil || 0);
+
+  World3D.policeBots.forEach(pb => {
+    if (pb.dead) return;
+    const dx = state.player.x - pb.mesh.position.x;
+    const dz = state.player.z - pb.mesh.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (isWanted && dist < 35) {
+      if (dist > 2.2) {
+        pb.mesh.position.x += (dx / dist) * 6.8 * dt;
+        pb.mesh.position.z += (dz / dist) * 6.8 * dt;
+        pb.mesh.rotation.y = Math.atan2(dx, dz);
+        World3D.animateHumanoid(pb.mesh, 7.5, dt);
+      }
+      pb.hitCd = (pb.hitCd || 0) - dt;
+      if (dist < 2.8 && pb.hitCd <= 0) {
+        pb.hitCd = 1.4;
+        state.player.hp = Math.max(0, state.player.hp - 10);
+        SoundFX.hit(); showToast("👮 ¡La policía te golpeó!");
+        if (state.player.hp <= 0) Game.triggerDeath("jail");
+      }
+    }
+  });
+
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   World3D.armyBots.forEach(a => {
-    a.mesh.position.z += a.dir * 1.4 * dt;
-    if (Math.abs(a.mesh.position.z - a.homeZ) > 2.2) a.dir *= -1;
-    World3D.animateHumanoid(a.mesh, 4.0, dt);
-    if (a.faction !== state.player.faction) {
-      const d = Math.hypot(state.player.x - a.mesh.position.x, state.player.z - a.mesh.position.z);
+    const dx = state.player.x - a.mesh.position.x;
+    const dz = state.player.z - a.mesh.position.z;
+    const d = Math.hypot(dx, dz);
+    if (a.faction !== state.player.faction && d < 18) {
+      if (d > 2.5) {
+        a.mesh.position.x += (dx / d) * 5.2 * dt;
+        a.mesh.position.z += (dz / d) * 5.2 * dt;
+        a.mesh.rotation.y = Math.atan2(dx, dz);
+        World3D.animateHumanoid(a.mesh, 6.0, dt);
+      }
       if (d < 4.5 && state.armyHitCd <= 0) {
-        state.armyHitCd = 1.5; state.player.hp = Math.max(0, state.player.hp - 12);
-        SoundFX.hit(); showToast(`⚔️ ¡Ejército de ${a.faction === "pueblo" ? "Pueblo" : "Orden"} te golpeó!`);
+        state.armyHitCd = 1.3; state.player.hp = Math.max(0, state.player.hp - 12);
+        SoundFX.hit(); showToast(`⚔️ ¡Ejército de ${a.faction === "pueblo" ? "Pueblo" : "Orden"} te atacó!`);
         if (state.player.hp <= 0) Game.triggerDeath("hospital");
       }
+    } else {
+      a.mesh.position.z += a.dir * 1.4 * dt;
+      if (Math.abs(a.mesh.position.z - a.homeZ) > 2.2) a.dir *= -1;
+      World3D.animateHumanoid(a.mesh, 4.0, dt);
     }
   });
 
