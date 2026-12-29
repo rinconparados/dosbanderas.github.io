@@ -1,5 +1,5 @@
 const Game = {
-  lastSave: 0, lastNet: 0,
+  lastSave: 0, lastNet: 0, lastEntityNet: 0,
 
   toggleFullscreen() {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
@@ -242,7 +242,7 @@ const Game = {
   storeCurrentCar() {
     if (!state.inVehicle) return;
     const saved = { x: Number(state.player.x.toFixed(2)), z: Number(state.player.z.toFixed(2)), rotY: Number(state.player.rotY.toFixed(2)), color: state.inVehicle.color || 0xef4444, neon: !!state.player.ownedCar?.neon };
-    state.player.garagedCars = [saved]; // Solo 1 carro permitido
+    state.player.garagedCars = [saved];
     state.inVehicle.parked = true; state.inVehicle = null;
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
@@ -303,7 +303,6 @@ const Game = {
     this.saveProfile(); this.updateHUD();
   },
 
-  // Pesca: saca la caña y pesca 2 segundos antes del minijuego
   startFishing() {
     if (state.busyAction) return;
     if ((state.player.rodUses || 0) <= 0) {
@@ -699,6 +698,71 @@ function setupControls() {
   sprintBtn.addEventListener("pointercancel", () => { state.sprinting = false; sprintBtn.classList.remove("active"); });
 }
 
+function drawMinimap() {
+  const c = document.getElementById("minimap-canvas");
+  if (!c || !state.started) return;
+  const ctx = c.getContext("2d");
+  const w = c.width, h = c.height;
+  const scale = 1.45;
+  const toX = (x) => w / 2 + (x - state.player.x) * scale;
+  const toZ = (z) => h / 2 + (z - state.player.z) * scale;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, w / 2, 0, Math.PI * 2);
+  ctx.clip();
+
+  ctx.fillStyle = "#14532d";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = "#2563eb";
+  ctx.fillRect(toX(GAME_CONFIG.riverMinX), 0, (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, h);
+
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(0, toZ(-7), w, 14 * scale);
+  ctx.fillRect(0, toZ(-46), w, 10 * scale);
+  ctx.fillRect(0, toZ(44), w, 10 * scale);
+
+  World3D.places.forEach(p => {
+    const px = toX(p.x), pz = toZ(p.z);
+    if (px < -10 || px > w + 10 || pz < -10 || pz > h + 10) return;
+    ctx.fillStyle = p.type === "shop" ? "#facc15" : p.type === "hospital" ? "#f8fafc" : p.type === "police_station" ? "#3b82f6" : "#94a3b8";
+    ctx.fillRect(px - 2, pz - 2, 4, 4);
+  });
+
+  if (state.gpsTarget) {
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, h / 2);
+    ctx.lineTo(toX(state.gpsTarget.x), toZ(state.gpsTarget.z));
+    ctx.stroke();
+  }
+
+  World3D.policeCars.forEach(pc => {
+    if (pc.dead) return;
+    ctx.fillStyle = "#38bdf8";
+    ctx.fillRect(toX(pc.mesh.position.x) - 2, toZ(pc.mesh.position.z) - 2, 4, 4);
+  });
+  Object.values(state.otherPlayers).forEach(op => {
+    ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
+    ctx.beginPath();
+    ctx.arc(toX(op.x), toZ(op.z), 3, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.fillStyle = "#22c55e";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function updateLabels() {
   const layer = document.getElementById("labels-layer");
   if (!layer || !World3D.camera) return;
@@ -709,7 +773,6 @@ function updateLabels() {
     return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
   };
 
-  // Globo de chat flotante encima de mí
   const myChat = state.chatBubbles[state.playerId];
   if (myChat && Date.now() - myChat.ts < 8000) {
     const mp = proj(state.player.x, 4.1, state.player.z);
@@ -757,15 +820,14 @@ function animate(now) {
 
   if (state.copHits > 0 && Date.now() - (state.lastCopHitAt || 0) > 30000) state.copHits = 0;
 
-  // Transición gradual y suave día/noche (nunca oscuridad total)
   state.dayTime = (state.dayTime + dt * 0.0022) % 1;
   const sunCurve = Math.max(0, Math.sin((state.dayTime - 0.25) * Math.PI * 2));
-  const nightFactor = 1 - sunCurve; // 0 = pleno día, 1 = noche suave
+  const nightFactor = 1 - sunCurve;
   const skyColor = new THREE.Color(0x87ceeb).lerp(new THREE.Color(0x1e293b), nightFactor);
   World3D.scene.background.copy(skyColor);
   World3D.scene.fog.color.copy(skyColor);
-  World3D.hemiLight.intensity = 0.78 - nightFactor * 0.30; // mínimo 0.48
-  World3D.sunLight.intensity = 1.05 - nightFactor * 0.55;  // mínimo 0.50
+  World3D.hemiLight.intensity = 0.78 - nightFactor * 0.30;
+  World3D.sunLight.intensity = 1.05 - nightFactor * 0.55;
 
   const isNight = nightFactor > 0.55;
   World3D.streetLights.forEach(sl => {
@@ -806,7 +868,6 @@ function animate(now) {
   target.rotation.y = state.inVehicle ? state.player.rotY - Math.PI / 2 : state.player.rotY;
   World3D.playerMesh.visible = !state.inVehicle;
 
-  // Animación visual mientras trabaja en obra o granja
   if (state.busyAction === "work" || state.busyAction === "farm") {
     World3D.animateHumanoid(World3D.playerMesh, 8, dt);
     if (World3D.playerMesh.userData.armR) World3D.playerMesh.userData.armR.rotation.x = Math.sin(now * 0.015) * 0.9 - 0.8;
@@ -819,70 +880,102 @@ function animate(now) {
     if (World3D.playerMesh.userData.armR) World3D.playerMesh.userData.armR.rotation.x = -1.4;
   }
 
-  // Ejército del puente: solo ataca si eres de la ciudad contraria
-  World3D.armyBots.forEach(ab => {
-    if (ab.dead) {
-      if (Date.now() >= (ab.respawnAt || 0)) { ab.dead = false; ab.hp = 260; ab.mesh.position.set(ab.homeX, 0, ab.homeZ); ab.mesh.visible = true; }
-      return;
-    }
-    if (ab.hitCd > 0) ab.hitCd -= dt;
-    if (ab.faction === state.player.faction) return;
-    const dx = state.player.x - ab.mesh.position.x, dz = state.player.z - ab.mesh.position.z;
-    const d = Math.hypot(dx, dz) || 1;
-    if (d < 16) {
-      ab.mesh.position.x += (dx / d) * 6.0 * dt;
-      ab.mesh.position.z += (dz / d) * 6.0 * dt;
-      ab.mesh.rotation.y = Math.atan2(dx, dz);
-      World3D.animateHumanoid(ab.mesh, 6.0, dt);
-      if (d < 2.6 && ab.hitCd <= 0) {
-        ab.hitCd = 1.5;
-        state.player.hp = Math.max(0, state.player.hp - 10);
-        state.shakeTime = 0.18; SoundFX.hit();
-        showToast("🪖 ¡El ejército rival te está atacando! (-10 HP)");
-        if (state.player.hp <= 0) { Game.triggerDeath("hospital"); return; }
+  // Solo el Host mueve la IA de bots y patrullas
+  if (NetSync.isHost()) {
+    World3D.armyBots.forEach(ab => {
+      if (ab.dead) {
+        if (Date.now() >= (ab.respawnAt || 0)) { ab.dead = false; ab.hp = 260; ab.mesh.position.set(ab.homeX, 0, ab.homeZ); ab.mesh.visible = true; }
+        return;
       }
-    } else {
-      ab.mesh.position.x += (ab.homeX - ab.mesh.position.x) * 2 * dt;
-      ab.mesh.position.z += (ab.homeZ - ab.mesh.position.z) * 2 * dt;
-    }
-  });
-
-  // Patrullas vuelven a su ruta (homeZ) al terminar la persecución
-  const isWanted = Date.now() < (state.player.wantedUntil || 0);
-  if (!isWanted && state.copHits > 0) { state.copHits = 0; state.lastCopHitAt = 0; }
-  const flash = Math.floor(now / 220) % 2 === 0;
-  World3D.policeCars.forEach(pc => {
-    if (pc.dead) {
-      if (Date.now() >= (pc.respawnAt || 0)) { pc.dead = false; pc.hp = 350; pc.mesh.position.set(pc.homeX, 0, pc.homeZ); pc.mesh.visible = true; }
-      return;
-    }
-    if (pc.hitCd > 0) pc.hitCd -= dt;
-    if (pc.mesh.userData?.sirenL) {
-      pc.mesh.userData.sirenL.material.color.setHex(isWanted ? (flash ? 0x3b82f6 : 0x1e3a8a) : 0x3b82f6);
-      pc.mesh.userData.sirenR.material.color.setHex(isWanted ? (!flash ? 0xef4444 : 0x7f1d1d) : 0xef4444);
-    }
-    if (isWanted) {
-      const dx = state.player.x - pc.mesh.position.x, dz = state.player.z - pc.mesh.position.z;
+      if (ab.hitCd > 0) ab.hitCd -= dt;
+      if (ab.faction === state.player.faction) return;
+      const dx = state.player.x - ab.mesh.position.x, dz = state.player.z - ab.mesh.position.z;
       const d = Math.hypot(dx, dz) || 1;
-      if (d < 85) {
-        const nx = pc.mesh.position.x + (dx / d) * 11.5 * dt, nz = pc.mesh.position.z + (dz / d) * 11.5 * dt;
-        if (World3D.canMoveTo(nx, nz, 1.4)) { pc.mesh.position.x = nx; pc.mesh.position.z = nz; }
-        pc.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
-        if (d < 3.6 && pc.hitCd <= 0) { pc.hitCd = 1.6; Game.registerPoliceHit(14, "🚓 ¡La patrulla te embistió!"); }
-      }
-    } else {
-      // Regreso suave al eje Z de su ruta
-      if (Math.abs(pc.mesh.position.z - pc.homeZ) > 0.6) {
-        pc.mesh.position.z += Math.sign(pc.homeZ - pc.mesh.position.z) * 5.0 * dt;
+      if (d < 16) {
+        ab.mesh.position.x += (dx / d) * 6.0 * dt;
+        ab.mesh.position.z += (dz / d) * 6.0 * dt;
+        ab.mesh.rotation.y = Math.atan2(dx, dz);
+        World3D.animateHumanoid(ab.mesh, 6.0, dt);
+        if (d < 2.6 && ab.hitCd <= 0) {
+          ab.hitCd = 1.5;
+          state.player.hp = Math.max(0, state.player.hp - 10);
+          state.shakeTime = 0.18; SoundFX.hit();
+          showToast("🪖 ¡El ejército rival te está atacando! (-10 HP)");
+          if (state.player.hp <= 0) { Game.triggerDeath("hospital"); return; }
+        }
       } else {
-        pc.mesh.position.z = pc.homeZ;
+        ab.mesh.position.x += (ab.homeX - ab.mesh.position.x) * 2 * dt;
+        ab.mesh.position.z += (ab.homeZ - ab.mesh.position.z) * 2 * dt;
       }
-      const nx = pc.mesh.position.x + pc.dir * 6.5 * dt;
-      if (Math.abs(nx - pc.homeX) > 36 || !World3D.canMoveTo(nx, pc.mesh.position.z, 1.4)) pc.dir *= -1;
-      else pc.mesh.position.x = nx;
-      pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
+    });
+
+    const isWanted = Date.now() < (state.player.wantedUntil || 0);
+    if (!isWanted && state.copHits > 0) { state.copHits = 0; state.lastCopHitAt = 0; }
+    const flash = Math.floor(now / 220) % 2 === 0;
+    World3D.policeCars.forEach(pc => {
+      if (pc.dead) {
+        if (Date.now() >= (pc.respawnAt || 0)) { pc.dead = false; pc.hp = 350; pc.mesh.position.set(pc.homeX, 0, pc.homeZ); pc.mesh.visible = true; }
+        return;
+      }
+      if (pc.hitCd > 0) pc.hitCd -= dt;
+      if (pc.mesh.userData?.sirenL) {
+        pc.mesh.userData.sirenL.material.color.setHex(isWanted ? (flash ? 0x3b82f6 : 0x1e3a8a) : 0x3b82f6);
+        pc.mesh.userData.sirenR.material.color.setHex(isWanted ? (!flash ? 0xef4444 : 0x7f1d1d) : 0xef4444);
+      }
+      if (isWanted) {
+        const dx = state.player.x - pc.mesh.position.x, dz = state.player.z - pc.mesh.position.z;
+        const d = Math.hypot(dx, dz) || 1;
+        if (d < 85) {
+          const nx = pc.mesh.position.x + (dx / d) * 11.5 * dt, nz = pc.mesh.position.z + (dz / d) * 11.5 * dt;
+          if (World3D.canMoveTo(nx, nz, 1.4)) { pc.mesh.position.x = nx; pc.mesh.position.z = nz; }
+          pc.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
+          if (d < 3.6 && pc.hitCd <= 0) { pc.hitCd = 1.6; Game.registerPoliceHit(14, "🚓 ¡La patrulla te embistió!"); }
+        }
+      } else {
+        if (Math.abs(pc.mesh.position.z - pc.homeZ) > 0.6) pc.mesh.position.z += Math.sign(pc.homeZ - pc.mesh.position.z) * 5.0 * dt;
+        else pc.mesh.position.z = pc.homeZ;
+        const nx = pc.mesh.position.x + pc.dir * 6.5 * dt;
+        if (Math.abs(nx - pc.homeX) > 36 || !World3D.canMoveTo(nx, pc.mesh.position.z, 1.4)) pc.dir *= -1;
+        else pc.mesh.position.x = nx;
+        pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
+      }
+    });
+  }
+
+  // Sincronización de entidades (bajo ping con interpolación)
+  if (!NetSync.isHost() && state.syncedEntities) {
+    const apply = (list, arr) => {
+      if (!arr) return;
+      list.forEach((ent, i) => {
+        const d = arr[i];
+        if (!d) return;
+        ent.mesh.position.x += (d[0] - ent.mesh.position.x) * 0.25;
+        ent.mesh.position.z += (d[1] - ent.mesh.position.z) * 0.25;
+        ent.mesh.rotation.y = d[2];
+        ent.dead = d[3] === 1;
+        ent.mesh.visible = !ent.dead;
+      });
+    };
+    apply(World3D.policeCars, state.syncedEntities.pc);
+    apply(World3D.policeBots, state.syncedEntities.pb);
+    apply(World3D.armyBots, state.syncedEntities.ab);
+    apply(World3D.npcs, state.syncedEntities.np);
+    apply(World3D.bulls, state.syncedEntities.bl);
+    if (state.syncedEntities.dg) {
+      World3D.streetDogs.forEach((dog, i) => {
+        const d = state.syncedEntities.dg[i];
+        if (!d) return;
+        dog.mesh.position.x += (d[0] - dog.mesh.position.x) * 0.25;
+        dog.mesh.position.z += (d[1] - dog.mesh.position.z) * 0.25;
+        dog.mesh.rotation.y = d[2];
+        dog.tamed = d[3] === 1;
+        dog.mesh.visible = !dog.tamed;
+      });
     }
-  });
+  } else if (now - Game.lastEntityNet > 280) {
+    Game.lastEntityNet = now;
+    NetSync.syncWorldEntities();
+  }
 
   if (moveSpeed > 0.5 && !World3D.manualCamActive) {
     const behindYaw = state.player.rotY + Math.PI;
@@ -947,12 +1040,16 @@ function animate(now) {
   }
   if (now - Game.lastSave > 10000) { Game.lastSave = now; Game.saveProfile(); }
 
+  drawMinimap();
   updateLabels();
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
 
 NetSync.init();
 setupControls();
+const mm = document.getElementById("minimap-canvas");
+if (mm) mm.addEventListener("click", () => { PhoneUI.tab = "gps"; PhoneUI.open(); });
+
 const savedSession = localStorage.getItem("db_last_session");
 if (savedSession) {
   const local = JSON.parse(localStorage.getItem("db_user_" + savedSession) || "null");
