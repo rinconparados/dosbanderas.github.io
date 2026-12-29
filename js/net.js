@@ -1,372 +1,391 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, RADIO Y ESCONDITES */
-const NetSync = {
-  db: null, enabled: false, _discSet: false,
+/* MOTOR 3D: DOS BANDERAS (THREE.JS) */
+const World3D = {
+  scene: null,
+  camera: null,
+  renderer: null,
+  playerMesh: null,
+  speakerMesh: null,
+  flagMesh: null,
+  sunLight: null,
+  ambientLight: null,
+  otherMeshes: {},
+  interactables: [],
+  hidingSpots: [],
+  cars: [],
+  houseMeshes: {},
+  colliders: [],
 
   init() {
-    try {
-      firebase.initializeApp(FIREBASE_CONFIG);
-      this.db = firebase.database();
-      this.enabled = true;
-      this.listenServerTime();
-      this.listenHost();
-      this.listenEntities();
-      this.listenShots();
-      this.listenPosts();
-      this.listenPlayers();
-      this.listenUsers();
-      this.listenFlag();
-      this.listenHouses();
-      this.listenTransfers();
-      this.listenCombatHits();
-      this.listenWorldEvent();
-    } catch (err) {
-      console.error("Error Firebase:", err);
-    }
-  },
+    const canvas = document.getElementById("game-canvas");
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x87ceeb);
+    this.scene.fog = new THREE.Fog(0x87ceeb, 90, 290);
 
-  listenServerTime() {
-    this.db.ref(".info/serverTimeOffset").on("value", snap => {
-      state.serverTimeOffset = snap.val() || 0;
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 420);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+    this.scene.add(this.ambientLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 0.85);
+    this.sunLight.position.set(80, 120, 60);
+    this.scene.add(this.sunLight);
+
+    this.buildTerrain();
+    this.buildRoads();
+    this.buildCities();
+    this.buildHidingSpots();
+    this.buildTrafficCars();
+    this.buildPlayer();
+
+    window.addEventListener("resize", () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
   },
 
-  listenHost() {
-    const hostRef = this.db.ref("world/host");
-    hostRef.on("value", snap => {
-      const val = snap.val();
-      state.hostId = val || null;
-      if (!val && state.started && state.playerId) {
-        hostRef.transaction(cur => cur || state.playerId).then(res => {
-          if (res.committed && res.snapshot.val() === state.playerId) {
-            state.isHost = true;
-            hostRef.onDisconnect().remove();
-          }
+  buildTerrain() {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(520, 520),
+      new THREE.MeshLambertMaterial({ color: 0x166534 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    this.scene.add(ground);
+
+    // Río
+    const river = new THREE.Mesh(
+      new THREE.PlaneGeometry(GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX, 520),
+      new THREE.MeshLambertMaterial({ color: 0x0ea5e9 })
+    );
+    river.rotation.x = -Math.PI / 2;
+    river.position.set(0, 0.05, 0);
+    this.scene.add(river);
+
+    // Puente central
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 0.6, 20),
+      new THREE.MeshLambertMaterial({ color: 0x64748b })
+    );
+    bridge.position.set(0, 0.2, 0);
+    this.scene.add(bridge);
+
+    // Asta y bandera del puente
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, 12, 8),
+      new THREE.MeshLambertMaterial({ color: 0xe2e8f0 })
+    );
+    pole.position.set(0, 6, -8.5);
+    this.scene.add(pole);
+
+    this.flagMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(4.5, 2.4, 0.2),
+      new THREE.MeshLambertMaterial({ color: 0xf8fafc })
+    );
+    this.flagMesh.position.set(2.3, 10.6, -8.5);
+    this.scene.add(this.flagMesh);
+
+    this.interactables.push({
+      id: "bridge_flag", type: "flag", label: "🏳️ Capturar Bandera", x: 0, z: -7.5, radius: 5
+    });
+  },
+
+  updateBridgeFlag(faction) {
+    if (!this.flagMesh) return;
+    const color = faction === "pueblo" ? 0xfacc15 : faction === "orden" ? 0x3b82f6 : 0xf8fafc;
+    this.flagMesh.material.color.setHex(color);
+  },
+
+  buildRoads() {
+    const matRoad = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const matLine = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+
+    [-138, -92, -46, 0, 46, 92, 138].forEach(z => {
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(312, 10), matRoad);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(0, 0.08, z);
+      this.scene.add(road);
+
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(300, 0.35), matLine);
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(0, 0.1, z);
+      this.scene.add(line);
+    });
+
+    [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => {
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(9, 286), matRoad);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(x, 0.08, 0);
+      this.scene.add(road);
+    });
+  },
+
+  buildBlock6(cx, cz, blockId, slots) {
+    // 2 filas x 3 columnas = 6 lotes por cuadra
+    const offsets = [
+      [-12, -8], [0, -8], [12, -8],
+      [-12, 8], [0, 8], [12, 8]
+    ];
+    slots.forEach((slot, i) => {
+      const [ox, oz] = offsets[i];
+      const wx = cx + ox;
+      const wz = cz + oz;
+      const id = slot.id || `${blockId}_${i}`;
+
+      // Base del lote / andén
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(10.5, 0.25, 11),
+        new THREE.MeshLambertMaterial({ color: 0x475569 })
+      );
+      base.position.set(wx, 0.12, wz);
+      this.scene.add(base);
+
+      if (slot.kind === "building") {
+        const b = new THREE.Mesh(
+          new THREE.BoxGeometry(8.5, 7, 8.5),
+          new THREE.MeshLambertMaterial({ color: slot.color || 0x3b82f6 })
+        );
+        b.position.set(wx, 3.6, wz);
+        this.scene.add(b);
+        this.colliders.push({ x: wx, z: wz, hw: 4.5, hd: 4.5 });
+        this.interactables.push({
+          id, type: slot.type, label: `${slot.emoji} ${slot.label}`, x: wx, z: wz + 6, radius: 4.5
+        });
+      } else if (slot.kind === "built_house") {
+        const h = new THREE.Mesh(
+          new THREE.BoxGeometry(7.2, 4.5, 7.2),
+          new THREE.MeshLambertMaterial({ color: 0x94a3b8 })
+        );
+        h.position.set(wx, 2.35, wz);
+        this.scene.add(h);
+        const roof = new THREE.Mesh(
+          new THREE.ConeGeometry(5.6, 2.5, 4),
+          new THREE.MeshLambertMaterial({ color: 0x7c2d12 })
+        );
+        roof.rotation.y = Math.PI / 4;
+        roof.position.set(wx, 5.8, wz);
+        this.scene.add(roof);
+        this.houseMeshes[id] = h;
+        this.colliders.push({ x: wx, z: wz, hw: 3.8, hd: 3.8 });
+        this.interactables.push({
+          id, type: "house", label: `🏠 ${slot.label} (${fmtCOP(slot.price)})`, price: slot.price, x: wx, z: wz + 5.5, radius: 4
+        });
+      } else if (slot.kind === "bot_work") {
+        const w = new THREE.Mesh(
+          new THREE.BoxGeometry(6.5, 2.2, 6.5),
+          new THREE.MeshLambertMaterial({ color: 0xd97706 })
+        );
+        w.position.set(wx, 1.2, wz);
+        this.scene.add(w);
+        this.colliders.push({ x: wx, z: wz, hw: 3.4, hd: 3.4 });
+        this.interactables.push({
+          id, type: "lot", label: `🚧 ${slot.label} (${fmtCOP(slot.price)})`, price: slot.price, x: wx, z: wz + 5, radius: 4
         });
       } else {
-        state.isHost = (val === state.playerId);
-        if (state.isHost) hostRef.onDisconnect().remove();
+        this.interactables.push({
+          id, type: "lot", label: `🟩 ${slot.label} (${fmtCOP(slot.price)})`, price: slot.price, x: wx, z: wz, radius: 4.5
+        });
       }
     });
   },
 
-  ensureHostClaim() {
-    if (!this.enabled || !state.playerId) return;
-    if (!state.hostId) {
-      const hostRef = this.db.ref("world/host");
-      hostRef.transaction(cur => cur || state.playerId).then(res => {
-        if (res.committed && res.snapshot.val() === state.playerId) {
-          state.isHost = true;
-          hostRef.onDisconnect().remove();
-        }
+  buildCities() {
+    // PUEBLO: 3 negocios del gobierno a cada lado de la calle del puente, cara a cara
+    this.buildBlock6(-47, -23, "p_gov", [
+      { kind: "empty_lot", label: "Lote Gobierno", price: 80000 },
+      { kind: "bot_work", label: "Obra Gobierno", price: 90000 },
+      { kind: "built_house", label: "Casa Gobierno", price: 105000 },
+      { kind: "building", id: "gov_p", label: "Gobernación Pueblo", emoji: "🏛️", type: "governor", color: 0x854d0e },
+      { kind: "building", id: "pol_p", label: "Estación Policía Pueblo", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
+      { kind: "building", id: "hosp_p", label: "Hospital Pueblo", emoji: "🏥", type: "hospital", color: 0xf8fafc }
+    ]);
+
+    this.buildBlock6(-47, 23, "p_out_c2", [
+      { kind: "building", id: "tienda_p", label: "Tienda Pueblo", emoji: "🏪", type: "shop", color: 0xfacc15 },
+      { kind: "building", id: "ferret_p", label: "Ferretería Pueblo", emoji: "🛠️", type: "hardware", color: 0xd97706 },
+      { kind: "building", id: "taller_p", label: "Taller Pueblo", emoji: "🔧", type: "workshop", color: 0x334155 },
+      { kind: "empty_lot", label: "Lote Central", price: 75000 },
+      { kind: "bot_work", label: "Obra Central", price: 85000 },
+      { kind: "built_house", label: "Casa Central", price: 98000 }
+    ]);
+
+    const puebloOuterBlocks = [
+      [-89, -23, "p_out_b1"], [-89, 23, "p_out_b2"],
+      [-131, -23, "p_out_a1"], [-131, 23, "p_out_a2"]
+    ];
+    puebloOuterBlocks.forEach(([bx, bz, bid]) => {
+      this.buildBlock6(bx, bz, bid, [
+        { kind: "built_house", label: "Casa Pueblo", price: 90000 },
+        { kind: "empty_lot", label: "Lote Pueblo", price: 70000 },
+        { kind: "bot_work", label: "Obra Pueblo", price: 82000 },
+        { kind: "empty_lot", label: "Lote Pueblo", price: 70000 },
+        { kind: "built_house", label: "Casa Pueblo", price: 92000 },
+        { kind: "bot_work", label: "Obra Pueblo", price: 80000 }
+      ]);
+    });
+
+    // ORDEN: 3 negocios del gobierno a cada lado de la calle del puente, cara a cara
+    this.buildBlock6(47, -23, "o_gov", [
+      { kind: "empty_lot", label: "Lote Gobierno", price: 95000 },
+      { kind: "bot_work", label: "Obra Gobierno", price: 110000 },
+      { kind: "built_house", label: "Casa Gobierno", price: 125000 },
+      { kind: "building", id: "gov_o", label: "Gobernación Orden", emoji: "🏛️", type: "governor", color: 0x1e3a8a },
+      { kind: "building", id: "pol_o", label: "Estación Policía Orden", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
+      { kind: "building", id: "hosp_o", label: "Clínica Central", emoji: "🏥", type: "hospital", color: 0xf8fafc }
+    ]);
+
+    this.buildBlock6(47, 23, "o_out_c2", [
+      { kind: "building", id: "tienda_o", label: "Supermercado Orden", emoji: "🏪", type: "shop", color: 0x3b82f6 },
+      { kind: "building", id: "ferret_o", label: "Ferretería Orden", emoji: "🛠️", type: "hardware", color: 0xd97706 },
+      { kind: "building", id: "taller_o", label: "Taller Orden", emoji: "🔧", type: "workshop", color: 0x334155 },
+      { kind: "empty_lot", label: "Lote Central", price: 95000 },
+      { kind: "bot_work", label: "Obra Central", price: 110000 },
+      { kind: "built_house", label: "Casa Central", price: 125000 }
+    ]);
+
+    const ordenOuterBlocks = [
+      [89, -23, "o_out_b1"], [89, 23, "o_out_b2"],
+      [131, -23, "o_out_a1"], [131, 23, "o_out_a2"]
+    ];
+    ordenOuterBlocks.forEach(([bx, bz, bid]) => {
+      this.buildBlock6(bx, bz, bid, [
+        { kind: "built_house", label: "Casa Orden", price: 115000 },
+        { kind: "empty_lot", label: "Lote Orden", price: 90000 },
+        { kind: "bot_work", label: "Obra Orden", price: 105000 },
+        { kind: "empty_lot", label: "Lote Orden", price: 90000 },
+        { kind: "built_house", label: "Casa Orden", price: 118000 },
+        { kind: "bot_work", label: "Obra Orden", price: 105000 }
+      ]);
+    });
+  },
+
+  buildHidingSpots() {
+    const coords = [
+      { id: "hide_1", x: -34, z: -46 },
+      { id: "hide_2", x: -68, z: 46 },
+      { id: "hide_3", x: 34, z: -46 },
+      { id: "hide_4", x: 68, z: 46 }
+    ];
+    coords.forEach(c => {
+      const ring = new THREE.Mesh(
+        new THREE.CircleGeometry(3.2, 24),
+        new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.72 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(c.x, 0.14, c.z);
+      this.scene.add(ring);
+      const ref = { id: c.id, x: c.x, z: c.z, mesh: ring };
+      this.hidingSpots.push(ref);
+      this.interactables.push({
+        id: c.id, type: "hide_spot", spotRef: ref, label: "⚫ Esconderse (Sigilo)", x: c.x, z: c.z, radius: 4
       });
-    }
-  },
-
-  pushEntities() {
-    if (!this.enabled || !state.isHost || !window.World3D) return;
-    const payload = {
-      cars: {},
-      policeCars: {},
-      policeBots: {},
-      npcs: {},
-      cows: {},
-      bulls: {},
-      dogs: {},
-      ts: serverNow()
-    };
-    World3D.traffic.forEach(c => {
-      if (!c.id || c.driver || c.saved) return;
-      payload.cars[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), p: c.parked ? 1 : 0 };
-    });
-    World3D.policeCars.forEach(pc => {
-      payload.policeCars[pc.id] = { x: r1(pc.mesh.position.x), z: r1(pc.mesh.position.z), r: r1(pc.mesh.rotation.y), d: pc.dead ? 1 : 0, h: pc.hp };
-    });
-    World3D.policeBots.forEach(pb => {
-      payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), r: r1(pb.mesh.rotation.y), d: pb.dead ? 1 : 0, h: pb.hp };
-    });
-    World3D.npcs.forEach(n => {
-      payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
-    });
-    World3D.cows.forEach(c => {
-      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y) };
-    });
-    World3D.bulls.forEach(b => {
-      payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
-    });
-    World3D.streetDogs.forEach(d => {
-      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
-    });
-    this.db.ref("world/entities").set(payload);
-  },
-
-  listenEntities() {
-    this.db.ref("world/entities").on("value", snap => {
-      const data = snap.val();
-      if (!data) return;
-      state.remoteEntities = data;
     });
   },
 
-  updateDrivenCar(carId, x, z, rotY, parked = false, sold = false) {
-    if (!this.enabled || !carId) return;
-    if (sold) {
-      this.db.ref("world/entities/cars/" + carId).update({ sold: 1, drv: null, p: 0 });
-      return;
-    }
-    this.db.ref("world/entities/cars/" + carId).update({
-      x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId, sold: 0
+  buildCarMesh(colorHex = 0xe11d48) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.1, 4.6), new THREE.MeshLambertMaterial({ color: colorHex }));
+    body.position.y = 0.9;
+    g.add(body);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 2.4), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    cabin.position.set(0, 1.75, -0.2);
+    g.add(cabin);
+    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.35, 12);
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x09090b });
+    [[-1.2, 0.42, 1.4], [1.2, 0.42, 1.4], [-1.2, 0.42, -1.4], [1.2, 0.42, -1.4]].forEach(([wx, wy, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, wy, wz);
+      g.add(w);
+    });
+    return g;
+  },
+
+  buildTrafficCars() {
+    const starts = [
+      { id: "car_1", x: -32, z: 0, color: 0xe11d48 },
+      { id: "car_2", x: 32, z: 0, color: 0x2563eb },
+      { id: "car_3", x: -75, z: -46, color: 0x16a34a },
+      { id: "car_4", x: 75, z: 46, color: 0xf59e0b }
+    ];
+    starts.forEach(s => {
+      const mesh = this.buildCarMesh(s.color);
+      mesh.position.set(s.x, 0, s.z);
+      this.scene.add(mesh);
+      this.cars.push({ id: s.id, x: s.x, z: s.z, rotY: Math.PI / 2, mesh, driver: null });
     });
   },
 
-  updateEntityDamage(group, id, hp, dead) {
-    if (!this.enabled || !id) return;
-    this.db.ref(`world/entities/${group}/${id}`).update({ h: hp, d: dead ? 1 : 0 });
+  createHumanoid(colorHex = 0xfacc15) {
+    const g = new THREE.Group();
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.55), new THREE.MeshLambertMaterial({ color: colorHex }));
+    torso.position.y = 1.65;
+    g.add(torso);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 12), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
+    head.position.y = 2.68;
+    g.add(head);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.0, 0.45), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+    legs.position.y = 0.5;
+    g.add(legs);
+    return g;
   },
 
-  broadcastShot(x, z, rotY) {
-    if (!this.enabled || !state.playerId) return;
-    this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), ts: serverNow() });
-  },
-
-  listenShots() {
-    this.db.ref("shots").limitToLast(10).on("child_added", snap => {
-      const s = snap.val();
-      if (!s || !state.started) return;
-      if (s.by === state.playerId) return;
-      if (serverNow() - (s.ts || 0) > 2500) return;
-      if (window.World3D) {
-        World3D.spawnTracer(s.x, s.z, s.r);
-        const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
-        SoundFX.shot(SoundFX.volForDist(dist, 55));
+  setHumanoidOpacity(obj, opacity) {
+    if (!obj) return;
+    obj.traverse(ch => {
+      if (ch.isMesh && ch.material) {
+        ch.material.transparent = opacity < 1;
+        ch.material.opacity = opacity;
       }
     });
   },
 
-  listenUsers() {
-    this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
+  buildPlayer() {
+    this.playerMesh = this.createHumanoid(0xfacc15);
+    this.playerMesh.position.set(state.player.x, 0, state.player.z);
+    this.scene.add(this.playerMesh);
+
+    this.speakerMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.35, 0.35),
+      new THREE.MeshLambertMaterial({ color: 0x111827 })
+    );
+    this.speakerMesh.position.set(0.65, 1.8, 0.25);
+    this.speakerMesh.visible = false;
+    this.playerMesh.add(this.speakerMesh);
   },
 
-  listenPosts() {
-    this.db.ref("posts").limitToLast(40).on("value", snap => {
-      const data = snap.val();
-      if (!data) { state.socialPosts = []; return; }
-      const now = serverNow();
-      const valid = [];
-      Object.entries(data).forEach(([id, val]) => {
-        const isAuto = val.type === "alert" || val.author === "Sistema";
-        const ttl = isAuto ? GAME_CONFIG.postTtlSystemMs : GAME_CONFIG.postTtlUserMs;
-        if (now - (val.ts || 0) > ttl) {
-          this.db.ref("posts/" + id).remove();
-        } else {
-          valid.push({ id, ...val });
-        }
-      });
-      state.socialPosts = valid.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-      if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "social") PhoneUI.render();
-    });
-  },
-
-  publishPost(post) {
-    if (!this.enabled) return;
-    this.db.ref("posts").push({ ...post, ts: serverNow() });
-  },
-
-  deletePost(key) {
-    if (this.enabled && key) this.db.ref("posts/" + key).remove();
-  },
-
-  listenPlayers() {
-    this.db.ref("players").on("value", snap => {
-      const data = snap.val() || {};
-      delete data[state.playerId];
-      state.otherPlayers = data;
-      const now = serverNow();
-      Object.entries(data).forEach(([id, p]) => {
-        if (p.chat && p.chatTs && now - p.chatTs < 8000) {
-          state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
-        }
-      });
-      if (window.World3D && World3D.scene) World3D.syncOtherPlayers(data);
-    });
-  },
-
-  updateMyPosition(x, z, rotY, force = false) {
-    if (!this.enabled || !state.started) return;
-    const now = serverNow();
-    const bubble = state.chatBubbles[state.playerId];
-    const activeChat = bubble && (now - bubble.ts < 8000) ? bubble : null;
-    const chatStr = activeChat ? activeChat.text : "";
-    const carId = state.inVehicle?.id || "";
-    const hasDog = state.player.hasDog ? 1 : 0;
-    const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0;
-    const wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
-    const spk = state.radioOn && (state.player.bag.parlante || 0) > 0 ? 1 : 0;
-    const rst = state.radioStation || 0;
-    const rx = r1(x), rz = r1(z), rr = r1(rotY);
-
-    const lp = state.lastSentPos;
-    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst) return;
-    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId, dog: hasDog, hid, wnt, spk, rst };
-
-    const ref = this.db.ref("players/" + state.playerId);
-    ref.update({
-      user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
-      faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
-      isPolice: !!state.player.isPolice, power: state.player.power || 0,
-      hasDog, hid, wnt, spk, rst,
-      x: rx, z: rz, rotY: rr, carId,
-      chat: chatStr, chatTs: activeChat ? activeChat.ts : 0,
-      ts: now
-    });
-    if (!this._discSet) {
-      this._discSet = true;
-      ref.onDisconnect().remove();
-    }
-  },
-
-  spawnWorldEvent() {
-    if (!this.enabled || !state.isHost) return;
-    const ev = {
-      x: 0,
-      z: 0,
-      reward: 35000,
-      claimed: false,
-      claimedBy: null,
-      expiresAt: serverNow() + 90000
-    };
-    this.db.ref("world/event").set(ev);
-    this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $35.000 apareció en el puente!" });
-  },
-
-  listenWorldEvent() {
-    this.db.ref("world/event").on("value", snap => {
-      const ev = snap.val();
-      if (!ev || ev.claimed || serverNow() > ev.expiresAt) {
-        state.worldEvent = null;
-        if (window.World3D) World3D.clearEventCrate();
-        return;
+  syncHouses(houses) {
+    Object.entries(houses || {}).forEach(([id, h]) => {
+      if (this.houseMeshes[id] && h && h.owner) {
+        this.houseMeshes[id].material.color.setHex(h.owner === state.player.user ? 0x22c55e : 0x3b82f6);
       }
-      state.worldEvent = ev;
-      if (window.World3D && !World3D.eventCrateMesh) World3D.spawnEventCrate(ev.x, ev.z);
     });
   },
 
-  async claimWorldEventOnce() {
-    if (!state.worldEvent) return false;
-    if (!this.enabled) { state.worldEvent = null; return true; }
-    const res = await this.db.ref("world/event").transaction(cur => {
-      if (!cur || cur.claimed) return;
-      return { ...cur, claimed: true, claimedBy: state.player.user };
+  syncOtherPlayers(others) {
+    const active = new Set(Object.keys(others));
+    Object.keys(this.otherMeshes).forEach(u => {
+      if (!active.has(u)) {
+        this.scene.remove(this.otherMeshes[u]);
+        delete this.otherMeshes[u];
+      }
     });
-    return !!(res.committed && res.snapshot.val()?.claimedBy === state.player.user);
-  },
-
-  listenCombatHits() {
-    this.db.ref("combatHits").limitToLast(20).on("value", snap => {
-      const data = snap.val();
-      if (!data || !state.started || state.dead) return;
-      Object.entries(data).forEach(([k, h]) => {
-        if (h.targetUser === state.player.user && !h.applied) {
-          this.db.ref("combatHits/" + k + "/applied").set(true);
-          if (serverNow() < (state.player.hiddenUntil || 0)) return;
-          state.player.hp = Math.max(0, state.player.hp - Number(h.dmg || 15));
-          state.shakeTime = 0.25;
-          SoundFX.hit(1);
-          if (state.player.hasDog) SoundFX.bark(1);
-          showToast(`💥 @${h.from} te atacó (${h.weapon}) -${h.dmg} HP`);
-          if (state.player.hp <= 0) Game.triggerDeath(h.byCop ? "jail" : "hospital");
-          Game.updateHUD();
-        }
-      });
+    Object.entries(others).forEach(([u, p]) => {
+      let mesh = this.otherMeshes[u];
+      if (!mesh) {
+        mesh = this.createHumanoid(p.faction === "orden" ? 0x3b82f6 : 0xfacc15);
+        this.scene.add(mesh);
+        this.otherMeshes[u] = mesh;
+      }
+      mesh.position.set(p.x || 0, 0, p.z || 0);
+      mesh.rotation.y = p.rotY || 0;
+      this.setHumanoidOpacity(mesh, p.hid ? 0.16 : 1.0);
     });
   },
 
-  sendCombatHit(targetUser, dmg, weapon) {
-    if (!this.enabled || !targetUser) return;
-    this.db.ref("combatHits").push({
-      from: state.player.user, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow()
-    });
-  },
-
-  listenFlag() {
-    const localFlag = localStorage.getItem("db_bridge_flag");
-    if (localFlag) state.bridgeFlag = localFlag;
-    this.db.ref("world/bridgeFlag").on("value", snap => {
-      if (snap.val()) { state.bridgeFlag = snap.val(); localStorage.setItem("db_bridge_flag", state.bridgeFlag); }
-      if (window.World3D && World3D.updateFlagVisual) World3D.updateFlagVisual();
-    });
-  },
-
-  setFlag(faction) {
-    state.bridgeFlag = faction;
-    localStorage.setItem("db_bridge_flag", faction);
-    if (this.enabled) this.db.ref("world/bridgeFlag").set(faction);
-    if (window.World3D) World3D.updateFlagVisual();
-  },
-
-  listenHouses() {
-    this.db.ref("world/houses").on("value", snap => {
-      state.houses = snap.val() || {};
-      if (window.World3D && World3D.updateHouseVisuals) World3D.updateHouseVisuals();
-    });
-  },
-
-  saveHouse(houseId, data) {
-    state.houses[houseId] = data;
-    if (this.enabled) this.db.ref("world/houses/" + houseId).set(data);
-    if (window.World3D) World3D.updateHouseVisuals();
-  },
-
-  async userExists(userKey) {
-    if (!this.enabled) return false;
-    const snap = await this.db.ref("users/" + userKey).once("value");
-    return snap.exists();
-  },
-
-  chatRoomId(u1, u2) { return [cleanUser(u1), cleanUser(u2)].sort().join("__"); },
-
-  openPrivateChat(peer) {
-    state.activeChatPeer = peer;
-    if (!this.enabled) return;
-    const room = this.chatRoomId(state.player.user, peer);
-    this.db.ref("chats/" + room).limitToLast(30).off();
-    this.db.ref("chats/" + room).limitToLast(30).on("value", snap => {
-      const data = snap.val() || {};
-      state.privateMessages = Object.values(data).sort((a, b) => (a.ts || 0) - (b.ts || 0));
-      if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "contacts") PhoneUI.render();
-    });
-  },
-
-  sendPrivateMsg(peer, text) {
-    if (!this.enabled || !peer || !text) return;
-    this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).push({
-      from: state.player.user, name: state.player.name, text, ts: serverNow()
-    });
-    state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts: serverNow() };
-    this.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
-  },
-
-  listenTransfers() {
-    this.db.ref("transfers").limitToLast(15).on("value", snap => {
-      const data = snap.val();
-      if (!data || !state.started) return;
-      Object.entries(data).forEach(([k, t]) => {
-        if (t.to === state.player.user && !t.claimed) {
-          state.player.money += Number(t.amount || 0);
-          this.db.ref("transfers/" + k + "/claimed").set(true);
-          SoundFX.coin(1);
-          showToast(`💸 Recibiste ${fmtCOP(t.amount)} de @${t.from}`);
-          Game.saveProfile(); Game.updateHUD();
-        }
-      });
-    });
-  },
-
-  sendTransfer(toUser, amount) {
-    if (this.enabled) this.db.ref("transfers").push({ from: state.player.user, to: toUser, amount, claimed: false, ts: serverNow() });
-  },
-
-  saveUserProfile(userKey, profileData) {
-    if (this.enabled) this.db.ref("users/" + userKey + "/profile").set(profileData);
+  render() {
+    this.renderer.render(this.scene, this.camera);
   }
 };
