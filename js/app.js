@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO: LLUVIA, ESCONDITES DEL BOSQUE SINCRONIZADOS, RADIO MP3, PITO, POLICÍA POR CIUDAD Y LÍMITE DE 1.5H */
+/* LÓGICA DEL JUEGO: LLUVIA, ESCONDITES DEL BOSQUE, PARLANTE/RADIO, POLICÍA POR CIUDAD Y LÍMITE DE 1.5H DEL JUEGO */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -100,21 +100,24 @@ const PhoneUI = {
     state.radioOn = !state.radioOn;
     SoundFX.ensure();
     if (state.radioOn) {
-      SoundFX.jumpRadioStation(state.radioStation);
+      SoundFX.playRadioStation(state.radioStation, false);
       showToast(`🔊 Parlante encendido: ${RADIO_STATIONS[state.radioStation].name}`);
     } else {
-      SoundFX.stopRadio();
+      SoundFX.stopRadioAudio();
       showToast("🔇 Parlante apagado");
     }
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     this.render();
   },
   setStation(idx) {
+    const sameStation = state.radioOn && state.radioStation === idx;
     state.radioStation = idx;
     state.radioOn = true;
     SoundFX.ensure();
-    SoundFX.jumpRadioStation(idx);
-    showToast(`📻 ${RADIO_STATIONS[idx].name} (nuevo tiempo)`);
+    SoundFX.playRadioStation(idx, sameStation);
+    const st = RADIO_STATIONS[idx] || RADIO_STATIONS[0];
+    const jumpIdx = (state.radioJumpIndex?.[st.id] || 0) + 1;
+    showToast(`📻 ${st.name}${st.offsets?.length > 1 ? ` · salto #${jumpIdx}` : ""}`);
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     this.render();
   },
@@ -198,17 +201,22 @@ const PhoneUI = {
       `;
       this.drawGPS();
     } else if (this.tab === "contacts") {
-      const nearby = Object.values(state.otherPlayers).filter(op => !op.hid && Math.hypot(op.x - state.player.x, op.z - state.player.z) < 28);
+      const nearby = Object.values(state.otherPlayers).filter(op => Math.hypot(op.x - state.player.x, op.z - state.player.z) < 28);
       el.innerHTML = `
         <strong style="font-size:12px;color:#fde68a;">Cerca:</strong>
         ${nearby.map(n => `<div class="action-item"><strong>${n.name}</strong><button class="action-btn" onclick="PhoneUI.openChat('${n.user || n.name}')">💬 Chat</button></div>`).join("") || "<small>Nadie cerca.</small>"}
-        ${state.activeChatPeer ? `<div class="row-input"><input id="pm-input" placeholder="Mensaje..." /><button class="action-btn" onclick="PhoneUI.sendPM()">Enviar</button></div>` : ""}
+        ${state.activeChatPeer ? `
+          <div style="max-height:130px;overflow-y:auto;background:rgba(15,23,42,0.75);border-radius:10px;padding:8px;margin-bottom:6px;font-size:11px;">
+            ${state.privateMessages.map(m => `<div style="margin-bottom:4px;"><b>${m.name || m.from}:</b> ${(m.text || "").replace(/</g, "&lt;")}</div>`).join("") || "<small>Sin mensajes.</small>"}
+          </div>
+          <div class="row-input"><input id="pm-input" placeholder="Mensaje..." /><button class="action-btn" onclick="PhoneUI.sendPM()">Enviar</button></div>
+        ` : ""}
       `;
     } else if (this.tab === "bag") {
       const b = state.player.bag;
       el.innerHTML = `
-        <div class="action-item"><div><strong>📻 Radio / Parlante (${b.parlante || 0})</strong><small>Elige Reggaetón o Salsa (salta a otro tiempo)</small></div><button class="action-btn" onclick="PhoneUI.toggleRadio()">${state.radioOn ? "Apagar" : "Prender"}</button></div>
-        ${b.parlante > 0 ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">${RADIO_STATIONS.map(s => `<button class="mini-btn" onclick="PhoneUI.setStation(${s.id})">${state.radioStation === s.id && state.radioOn ? "▶️ " : "🎵 "}${s.name}</button>`).join("")}</div>` : ""}
+        <div class="action-item"><div><strong>📻 Radio / Parlante (${b.parlante || 0})</strong><small>Suena en tu hombro y lo escuchan todos</small></div><button class="action-btn" onclick="PhoneUI.toggleRadio()">${state.radioOn ? "Apagar" : "Prender"}</button></div>
+        ${b.parlante > 0 ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">${RADIO_STATIONS.map(s => `<button class="mini-btn" onclick="PhoneUI.setStation(${s.id})">${state.radioStation === s.id && state.radioOn ? "▶️ " : ""}${s.name}</button>`).join("")}</div>` : ""}
         <div class="action-item"><div><strong>🍞 Pan (${b.pan || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('pan')">Comer</button></div>
         <div class="action-item"><div><strong>💧 Agua (${b.agua || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('agua')">Beber</button></div>
         <div class="action-item"><div><strong>☕ Energizante/Café (${b.cafe || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('cafe')">Tomar</button></div>
@@ -239,11 +247,11 @@ const PhoneUI = {
     [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(mapX(x - 4), mapZ(-142), 3, mapZ(142) - mapZ(-142)));
     World3D.places.forEach(p => { if (p.emoji && p.type !== "house" && p.type !== "hide_spot") ctx.fillText(p.emoji, mapX(p.x), mapZ(p.z)); });
     if (state.gpsTarget) {
-      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]); ctx.beginPath();
+      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.5; ctx.beginPath();
       ctx.moveTo(mapX(state.player.x), mapZ(state.player.z));
       ctx.lineTo(mapX(state.gpsTarget.x), mapZ(state.gpsTarget.z));
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.fillStyle = "#38bdf8"; ctx.beginPath(); ctx.arc(mapX(state.gpsTarget.x), mapZ(state.gpsTarget.z), 5, 0, Math.PI * 2); ctx.fill();
     }
     Object.values(state.otherPlayers).forEach(op => {
       if (op.hid) return;
@@ -259,46 +267,50 @@ function drawMiniMap() {
   if (!c) return;
   const ctx = c.getContext("2d");
   const w = c.width, h = c.height, cx = w / 2, cy = h / 2;
-  const scale = 1.35;
+  const scale = 1.15;
   ctx.clearRect(0, 0, w, h);
   ctx.save();
-  // Fondo de bosque natural sin cuadritos
-  ctx.fillStyle = "#166534";
+  ctx.fillStyle = "#14532d";
   ctx.fillRect(0, 0, w, h);
   ctx.translate(cx, cy);
   ctx.rotate(state.player.rotY - Math.PI);
   const toX = (wx) => (wx - state.player.x) * scale;
   const toY = (wz) => (wz - state.player.z) * scale;
+
+  // Zonas urbanas suaves sin cuadritos en el bosque
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(toX(-158), toY(-145), 146 * scale, 290 * scale);
+  ctx.fillRect(toX(12), toY(-145), 146 * scale, 290 * scale);
+
   // Río
   ctx.fillStyle = "#0ea5e9";
-  ctx.fillRect(toX(GAME_CONFIG.riverMinX), -420, (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, 840);
-  // Calles
-  ctx.fillStyle = "#334155";
-  [-138, -92, -46, 0, 46, 92, 138].forEach(z => ctx.fillRect(-420, toY(z - 5), 840, 10 * scale));
-  [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(toX(x - 4.5), -420, 9 * scale, 840));
-  // Ruta GPS azul
+  ctx.fillRect(toX(GAME_CONFIG.riverMinX), toY(-205), (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, 410 * scale);
+
+  // Avenidas principales
+  ctx.fillStyle = "#475569";
+  [-138, -92, -46, 0, 46, 92, 138].forEach(z => ctx.fillRect(toX(-156), toY(z - 4.5), 312 * scale, 9 * scale));
+  [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(toX(x - 4), toY(-142), 8 * scale, 284 * scale));
+
+  // Ruta GPS
   if (state.gpsTarget) {
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 3;
-    ctx.setLineDash([5, 4]);
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(toX(state.gpsTarget.x), toY(state.gpsTarget.z));
     ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = "#ef4444";
+    ctx.fillStyle = "#38bdf8";
     ctx.beginPath();
     ctx.arc(toX(state.gpsTarget.x), toY(state.gpsTarget.z), 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Otros jugadores (ocultos NO aparecen)
+
   Object.values(state.otherPlayers).forEach(op => {
     if (op.hid) return;
     ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
     ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 4, 0, Math.PI * 2); ctx.fill();
   });
   ctx.restore();
-  // Flecha del jugador
   ctx.fillStyle = "#22c55e";
   ctx.beginPath();
   ctx.moveTo(cx, cy - 8);
@@ -309,17 +321,21 @@ function drawMiniMap() {
 }
 
 const Game = {
-  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0, lastAmbientSfx: 0,
+  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0, lastAmbientSfx: 0, _wasHidden: false,
   toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); else document.exitFullscreen?.().catch(() => {}); },
-  honkHorn() {
-    if (!state.inVehicle) return;
-    SoundFX.honk(1);
-    NetSync.broadcastHorn(state.player.x, state.player.z);
-  },
   getSectorLabel() {
     const city = state.player.x < 0 ? "Pueblo" : "Orden";
     if (Math.abs(state.player.x) > 158 || Math.abs(state.player.z) > 144) return `${city} · Bosque`;
     return `${city} · ${state.player.z < -26 ? "Zona Norte" : state.player.z > 24 ? "Zona Sur" : "Av. Principal"}`;
+  },
+  openBigMap() {
+    PhoneUI.open();
+    PhoneUI.switchTab("gps");
+  },
+  honkCar() {
+    if (!state.inVehicle) return showToast("Súbete a un carro para pitar");
+    SoundFX.honk(1);
+    showToast("📢 ¡Pip-pí!");
   },
   setWanted() {
     state.player.wantedUntil = serverNow() + 60000;
@@ -462,10 +478,22 @@ const Game = {
   addXP(a) { state.player.xp += a; if (state.player.xp >= state.player.level * 100) { state.player.xp -= state.player.level * 100; state.player.level++; showToast(`🎉 ¡Nivel ${state.player.level}!`); } },
   cycleCamera() { state.camMode = (state.camMode + 1) % 3; document.getElementById("cam-label").textContent = ["N", "A", "C"][state.camMode]; },
   openChatPrompt() {
-    const txt = prompt("Mensaje visible encima de ti:");
-    if (!txt) return;
-    state.chatBubbles[state.playerId] = { text: txt.slice(0, 60), ts: serverNow() };
-    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+    this.openModal("💬 Mensaje visible", `
+      <div class="row-input">
+        <input id="quick-chat-input" maxlength="60" placeholder="Escribe algo para todos..." />
+        <button class="action-btn" id="quick-chat-send">Enviar</button>
+      </div>
+    `);
+    const inp = document.getElementById("quick-chat-input");
+    const send = () => {
+      const txt = (inp?.value || "").trim();
+      if (!txt) return;
+      state.chatBubbles[state.playerId] = { text: txt.slice(0, 60), ts: serverNow() };
+      NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+      this.closeModal();
+    };
+    document.getElementById("quick-chat-send").onclick = send;
+    inp?.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
   },
   toggleMyCar() {
     if (!state.player.ownedCar && !state.player.garagedCar) return showToast("No tienes carro");
@@ -478,7 +506,7 @@ const Game = {
     state.inVehicle = { id: "my_" + state.player.user, mesh: state.myCarMesh, parked: true, owned: true, color: state.player.ownedCar?.color || 0x22c55e };
     document.getElementById("btn-exit-car").classList.remove("hidden");
     document.getElementById("btn-store-car").classList.remove("hidden");
-    document.getElementById("btn-horn").classList.remove("hidden");
+    document.getElementById("btn-honk").classList.remove("hidden");
   },
   storeCurrentCar() {
     if (!state.inVehicle) return;
@@ -487,11 +515,10 @@ const Game = {
       NetSync.updateDrivenCar(state.inVehicle.id, state.player.x, state.player.z, state.player.rotY - Math.PI / 2, true);
     }
     state.player.garagedCar = { x: r1(state.player.x), z: r1(state.player.z), rotY: r1(state.player.rotY), color: state.inVehicle.color || 0xef4444 };
-    World3D.setHumanoidOpacity(state.inVehicle.mesh, 1.0);
     state.inVehicle = null;
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
-    document.getElementById("btn-horn").classList.add("hidden");
+    document.getElementById("btn-honk").classList.add("hidden");
     document.getElementById("btn-spawn-car").classList.remove("hidden");
     this.saveProfile(); showToast("🅿️ Carro guardado (máx. 1)");
   },
@@ -503,7 +530,6 @@ const Game = {
 
     if (state.inVehicle) {
       const car = state.inVehicle;
-      World3D.setHumanoidOpacity(car.mesh, 1.0);
       if (car.mesh && !car.owned) {
         car.mesh.position.set(car.dir === 1 ? -148 : 148, 0, car.dir === 1 ? 3.8 : -3.8);
         car.parked = false;
@@ -520,7 +546,7 @@ const Game = {
     document.getElementById("btn-spawn-car").classList.add("hidden");
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
-    document.getElementById("btn-horn").classList.add("hidden");
+    document.getElementById("btn-honk").classList.add("hidden");
     SoundFX.coin(); showToast("💸 Carro vendido y reemplazado en tráfico (+$22.000)");
     this.saveProfile(); this.updateHUD(); this.closeModal();
   },
@@ -528,12 +554,11 @@ const Game = {
     if (!state.inVehicle) return;
     state.inVehicle.parked = true;
     state.inVehicle.driver = null;
-    World3D.setHumanoidOpacity(state.inVehicle.mesh, 1.0);
     if (state.inVehicle.id && !state.inVehicle.owned) NetSync.updateDrivenCar(state.inVehicle.id, state.player.x, state.player.z, state.player.rotY - Math.PI / 2, true);
     state.inVehicle = null;
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
-    document.getElementById("btn-horn").classList.add("hidden");
+    document.getElementById("btn-honk").classList.add("hidden");
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
   closeModal() {
@@ -602,11 +627,11 @@ const Game = {
     if (!t || state.busyAction) return;
     if (t.type === "hide_spot") {
       const spot = t.spotRef;
-      NetSync.claimHidingSpot(spot.id, state.lastPeriodKey);
+      state.hidingSpotsUsed[spot.id] = state.lastPeriodKey;
       spot.mesh.visible = false;
       state.player.hiddenUntil = serverNow() + 65000;
       NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
-      showToast("⚫ ¡Te escondiste! Círculo cerrado y nadie te ve (ni a pie ni en carro).");
+      showToast("⚫ ¡Te escondiste! Nadie te ve mientras estés oculto.");
     } else if (t.type === "event_crate" && state.worldEvent) {
       const reward = state.worldEvent.reward || 35000;
       const ok = await NetSync.claimWorldEventOnce();
@@ -665,7 +690,7 @@ const Game = {
       `);
     } else if (t.type === "hardware") {
       this.openModal(t.label, `
-        <div class="action-item"><div><strong>🔊 Parlante ($18.000)</strong><small>Música MP3 en el hombro sincronizada</small></div><button class="action-btn" onclick="Game.buyItem('parlante',18000,'Parlante')">Comprar</button></div>
+        <div class="action-item"><div><strong>🔊 Parlante ($18.000)</strong><small>Música en el hombro sincronizada</small></div><button class="action-btn" onclick="Game.buyItem('parlante',18000,'Parlante')">Comprar</button></div>
         <div class="action-item"><div><strong>🪣 Balde ($5.000)</strong><small>Ordeñar vacas</small></div><button class="action-btn" onclick="Game.buyItem('balde',5000,'Balde')">Comprar</button></div>
         <div class="action-item"><div><strong>🪢 Cuerda ($3.500)</strong><small>Llevar vacas contigo</small></div><button class="action-btn" onclick="Game.buyItem('cuerda',3500,'Cuerda')">Comprar</button></div>
         <div class="action-item"><div><strong>🔦 Linterna ($4.000)</strong><small>Alumbrar de noche (Bolsa)</small></div><button class="action-btn" onclick="Game.buyItem('linterna',4000,'Linterna')">Comprar</button></div>
@@ -711,7 +736,7 @@ const Game = {
         state.inVehicle = t.ref; t.ref.parked = true; t.ref.driver = state.playerId;
         document.getElementById("btn-exit-car").classList.remove("hidden");
         document.getElementById("btn-store-car").classList.remove("hidden");
-        document.getElementById("btn-horn").classList.remove("hidden");
+        document.getElementById("btn-honk").classList.remove("hidden");
         NetSync.updateDrivenCar(t.ref.id, state.player.x, state.player.z, state.player.rotY - Math.PI / 2, false);
         NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
       };
@@ -744,14 +769,23 @@ const Game = {
     document.getElementById("death-screen").classList.remove("hidden");
   },
   respawnAfterDown() {
+    const wasJail = state.deathCause === "jail";
     state.dead = false; state.copHits = 0; state.player.hp = getMaxHP();
     state.player.hunger = Math.max(50, state.player.hunger);
     state.player.thirst = Math.max(50, state.player.thirst);
     state.player.energy = Math.max(50, state.player.energy);
     state.player.wantedUntil = 0;
-    state.player.x = state.player.faction === "pueblo" ? -89 : 89;
-    state.player.z = 11;
+    state.player.hiddenUntil = 0;
+    if (wasJail) {
+      state.player.x = state.player.faction === "pueblo" ? -47 : 47;
+      state.player.z = -6.5;
+      showToast("🚔 Reapareciste en la Estación de Policía");
+    } else {
+      state.player.x = state.player.faction === "pueblo" ? -89 : 89;
+      state.player.z = 11;
+    }
     document.getElementById("death-screen").classList.add("hidden");
+    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     this.saveProfile(); this.updateHUD();
   },
   updateHUD() {
@@ -867,17 +901,16 @@ function animate(now) {
   const isDay = state.dayTime >= 0.25 && state.dayTime < 0.78;
   const periodKey = `${state.dayIndex}_${isDay ? "D" : "N"}`;
 
-  // Reiniciar escondites del bosque 1 vez por día y 1 vez por noche (sincronizado en Firebase)
+  // Reiniciar escondites del bosque 1 vez por día y 1 vez por noche
   if (periodKey !== state.lastPeriodKey) {
     state.lastPeriodKey = periodKey;
     state.hidingSpotsUsed = {};
     World3D.hidingSpots.forEach(s => { s.mesh.visible = true; });
-    if (state.isHost) NetSync.resetHidingSpots();
   }
 
   // Lluvia día de por medio: una vez de día y a los dos días de noche
   const rainDay = state.dayIndex % 2 === 0;
-  const rainAtDay = ((state.dayIndex / 2) % 2) === 0;
+  const rainAtDay = Math.floor(state.dayIndex / 2) % 2 === 0;
   state.isRaining = rainDay && (rainAtDay ? isDay : !isDay);
   if (World3D.rainSystem) {
     World3D.rainSystem.visible = state.isRaining;
@@ -901,19 +934,19 @@ function animate(now) {
   World3D.streetLights.forEach(sl => { sl.bulbMat.color.setHex(nightAmt > 0.4 ? 0xfef08a : 0x64748b); sl.haloMat.opacity = nightAmt * 0.25; });
   World3D.windowLights.forEach(wm => wm.color.setHex(nightAmt > 0.4 ? 0xfde047 : 0x334155));
 
-  // Audio de radio MP3 espacial (propio o de jugadores cercanos no ocultos)
+  // Audio de radio/parlante espacial (propio o de jugadores cercanos)
   if (state.radioOn && (state.player.bag.parlante || 0) > 0) {
-    SoundFX.tickRadio(state.radioStation, 0.85);
+    SoundFX.tickRadio(state.radioStation, 0.8);
   } else {
     let bestVol = 0, bestSt = 0;
     Object.values(state.otherPlayers).forEach(op => {
-      if (!op.spk || op.hid) return;
+      if (!op.spk) return;
       const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
       const v = SoundFX.volForDist(d, 38);
       if (v > bestVol) { bestVol = v; bestSt = op.rst || 0; }
     });
     if (bestVol > 0.03) SoundFX.tickRadio(bestSt, bestVol);
-    else SoundFX.stopRadio();
+    else SoundFX.stopRadioAudio();
   }
 
   // Pitos y mugidos ambientales por distancia
@@ -975,12 +1008,19 @@ function animate(now) {
     if (state.player.hp <= 0) Game.triggerDeath("hospital");
   }
 
-  // Estado de oculto (semitransparente a pie y en carro) y parlante en el hombro
+  // Estado de oculto (semitransparente) y restauración al salir del círculo
+  const nearHideSpot = World3D.hidingSpots.some(s => Math.hypot(s.x - state.player.x, s.z - state.player.z) < 5.2);
+  if (Game._wasHidden && !nearHideSpot && sNow < (state.player.hiddenUntil || 0)) {
+    state.player.hiddenUntil = 0;
+    showToast("👁️ Saliste del escondite: visibilidad y detección restauradas");
+    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+  }
   const isHidden = sNow < (state.player.hiddenUntil || 0);
+  Game._wasHidden = isHidden;
+
   const carryingSpeaker = state.radioOn && (state.player.bag.parlante || 0) > 0;
   if (World3D.speakerMesh) World3D.speakerMesh.visible = carryingSpeaker;
-  World3D.setHumanoidOpacity(World3D.playerMesh, isHidden ? 0.30 : 1.0);
-  if (state.inVehicle?.mesh) World3D.setHumanoidOpacity(state.inVehicle.mesh, isHidden ? 0.30 : 1.0);
+  World3D.setHumanoidOpacity(World3D.playerMesh, isHidden ? 0.35 : 1.0);
 
   target.position.set(state.player.x, 0, state.player.z);
   target.rotation.y = state.inVehicle ? state.player.rotY - Math.PI / 2 : state.player.rotY;
