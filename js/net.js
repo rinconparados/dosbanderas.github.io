@@ -1,4 +1,4 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, TODAS LAS ENTIDADES EN VIVO, DISPAROS Y EVENTO AUTOMÁTICO */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, RADIO Y ESCONDITES */
 const NetSync = {
   db: null, enabled: false, _discSet: false,
 
@@ -62,7 +62,6 @@ const NetSync = {
     }
   },
 
-  /* Host sube TODAS las entidades móviles para que todos vean lo mismo en vivo */
   pushEntities() {
     if (!this.enabled || !state.isHost || !window.World3D) return;
     const payload = {
@@ -124,7 +123,6 @@ const NetSync = {
     this.db.ref(`world/entities/${group}/${id}`).update({ h: hp, d: dead ? 1 : 0 });
   },
 
-  /* Disparos sincronizados en vivo (todos ven el rayo amarillo) */
   broadcastShot(x, z, rotY) {
     if (!this.enabled || !state.playerId) return;
     this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), ts: serverNow() });
@@ -136,7 +134,11 @@ const NetSync = {
       if (!s || !state.started) return;
       if (s.by === state.playerId) return;
       if (serverNow() - (s.ts || 0) > 2500) return;
-      if (window.World3D) World3D.spawnTracer(s.x, s.z, s.r);
+      if (window.World3D) {
+        World3D.spawnTracer(s.x, s.z, s.r);
+        const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
+        SoundFX.shot(SoundFX.volForDist(dist, 55));
+      }
     });
   },
 
@@ -190,26 +192,31 @@ const NetSync = {
 
   updateMyPosition(x, z, rotY, force = false) {
     if (!this.enabled || !state.started) return;
+    const now = serverNow();
     const bubble = state.chatBubbles[state.playerId];
-    const activeChat = bubble && (serverNow() - bubble.ts < 8000) ? bubble : null;
+    const activeChat = bubble && (now - bubble.ts < 8000) ? bubble : null;
     const chatStr = activeChat ? activeChat.text : "";
     const carId = state.inVehicle?.id || "";
     const hasDog = state.player.hasDog ? 1 : 0;
+    const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0;
+    const wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
+    const spk = state.radioOn && (state.player.bag.parlante || 0) > 0 ? 1 : 0;
+    const rst = state.radioStation || 0;
     const rx = r1(x), rz = r1(z), rr = r1(rotY);
 
     const lp = state.lastSentPos;
-    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car && hasDog === lp.dog) return;
-    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId, dog: hasDog };
+    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst) return;
+    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId, dog: hasDog, hid, wnt, spk, rst };
 
     const ref = this.db.ref("players/" + state.playerId);
     ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
       isPolice: !!state.player.isPolice, power: state.player.power || 0,
-      hasDog,
+      hasDog, hid, wnt, spk, rst,
       x: rx, z: rz, rotY: rr, carId,
       chat: chatStr, chatTs: activeChat ? activeChat.ts : 0,
-      ts: serverNow()
+      ts: now
     });
     if (!this._discSet) {
       this._discSet = true;
@@ -217,7 +224,6 @@ const NetSync = {
     }
   },
 
-  /* Evento automático en el puente (solo el Host lo genera si no hay uno activo) */
   spawnWorldEvent() {
     if (!this.enabled || !state.isHost) return;
     const ev = {
@@ -262,9 +268,11 @@ const NetSync = {
       Object.entries(data).forEach(([k, h]) => {
         if (h.targetUser === state.player.user && !h.applied) {
           this.db.ref("combatHits/" + k + "/applied").set(true);
+          if (serverNow() < (state.player.hiddenUntil || 0)) return;
           state.player.hp = Math.max(0, state.player.hp - Number(h.dmg || 15));
           state.shakeTime = 0.25;
-          SoundFX.hit();
+          SoundFX.hit(1);
+          if (state.player.hasDog) SoundFX.bark(1);
           showToast(`💥 @${h.from} te atacó (${h.weapon}) -${h.dmg} HP`);
           if (state.player.hp <= 0) Game.triggerDeath(h.byCop ? "jail" : "hospital");
           Game.updateHUD();
@@ -346,7 +354,7 @@ const NetSync = {
         if (t.to === state.player.user && !t.claimed) {
           state.player.money += Number(t.amount || 0);
           this.db.ref("transfers/" + k + "/claimed").set(true);
-          SoundFX.coin();
+          SoundFX.coin(1);
           showToast(`💸 Recibiste ${fmtCOP(t.amount)} de @${t.from}`);
           Game.saveProfile(); Game.updateHUD();
         }
