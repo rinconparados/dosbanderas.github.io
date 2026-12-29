@@ -4,64 +4,52 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Dos Banderas 3D</title>
-  <link rel="stylesheet" href="styles.css?v=5" />
-  <!-- Three.js -->
+  <link rel="stylesheet" href="styles.css?v=6" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <!-- Firebase -->
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
 </head>
 <body>
-  <!-- PANTALLA DE LOGIN / REGISTRO -->
   <div id="auth-screen" class="overlay-screen">
     <div class="auth-card">
       <h1>🚩 Dos Banderas</h1>
       <p class="auth-sub">Ciudad del Pueblo vs. Ciudad del Orden</p>
-
       <div class="auth-tabs">
         <button id="tab-login" class="active" onclick="AuthUI.switchTab('login')">Iniciar Sesión</button>
         <button id="tab-register" onclick="AuthUI.switchTab('register')">Crear Cuenta</button>
       </div>
-
       <div class="form-group">
         <label>Usuario</label>
         <input id="auth-user" type="text" placeholder="Ej: elprofe99" autocomplete="off" />
       </div>
-
       <div class="form-group">
         <label>Contraseña</label>
         <input id="auth-pass" type="password" placeholder="Mínimo 4 caracteres" />
       </div>
-
       <div id="register-fields" class="hidden">
         <label class="label-title">Elige tu ciudad:</label>
         <div class="choice-row">
           <button type="button" class="faction-btn selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">🟡 Pueblo</button>
           <button type="button" class="faction-btn" data-faction="orden" onclick="AuthUI.selectFaction('orden')">🔵 Orden</button>
         </div>
-
         <label class="label-title">Género:</label>
         <div class="choice-row">
           <button type="button" class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">👨 Hombre</button>
           <button type="button" class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">👩 Mujer</button>
         </div>
       </div>
-
       <label class="remember-row">
         <input id="auth-remember" type="checkbox" checked /> Recordar mi sesión
       </label>
-
       <p id="auth-error" class="error-msg hidden"></p>
       <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
     </div>
   </div>
 
-  <!-- CANVAS 3D -->
   <div id="game-container"></div>
   <div id="labels-layer"></div>
   <div id="camera-drag-zone"></div>
 
-  <!-- HUD PRINCIPAL -->
   <div id="hud" class="hidden">
     <div class="hud-top-left">
       <div class="hud-identity">
@@ -84,6 +72,10 @@
         <div class="bar"><div id="bar-energy" class="fill energy"></div></div>
       </div>
       <div id="hud-zone" class="hud-zone">📍 Pueblo · Av. Principal</div>
+      <!-- MINIMAPA GIRATORIO -->
+      <div class="minimap-wrap" onclick="PhoneUI.open(); PhoneUI.switchTab('gps');">
+        <canvas id="minimap-canvas" width="140" height="140"></canvas>
+      </div>
       <div id="hud-gps-guide" class="hud-gps-guide hidden"></div>
       <div id="hud-mission" class="hud-mission hidden"></div>
     </div>
@@ -121,7 +113,6 @@
     </div>
   </div>
 
-  <!-- MODAL DE ACCIONES -->
   <div id="action-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -132,7 +123,6 @@
     </div>
   </div>
 
-  <!-- MODAL DEL TELÉFONO -->
   <div id="phone-modal" class="modal hidden">
     <div class="modal-card phone-card">
       <div class="modal-header">
@@ -151,7 +141,6 @@
     </div>
   </div>
 
-  <!-- PANTALLA DE MUERTE / CÁRCEL -->
   <div id="death-screen" class="overlay-screen hidden">
     <div class="auth-card">
       <h2 id="death-title">💀 CAÍSTE INCONSCIENTE</h2>
@@ -162,10 +151,9 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <!-- MÓDULOS EN CARPETA js/ -->
-  <script src="js/config.js?v=5"></script>
-  <script src="js/net.js?v=5"></script>
-  <script src="js/world3d.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/net.js?v=6"></script>
+  <script src="js/world3d.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>
