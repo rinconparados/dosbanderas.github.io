@@ -2,7 +2,7 @@
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
-  colliders: [], places: [], traffic: [], policeCars: [], npcs: [], policeBots: [],
+  colliders: [], places: [], mapBuildings: [], traffic: [], policeCars: [], npcs: [], policeBots: [],
   armyBots: [], workerBots: [], trafficLights: [],
   trafficMats: { red: null, green: null },
   hidingSpots: [],
@@ -17,6 +17,7 @@ window.World3D = {
 
   init() {
     if (this.renderer) return;
+    this.mapBuildings = [];
     const container = document.getElementById("game-container");
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
@@ -392,7 +393,7 @@ window.World3D = {
       { kind: "empty_lot", label: "Lote Pueblo", price: 70000 }
     ]);
 
-    this.buildBuilding(-100, -108, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
+    this.buildBuilding(-100, -124, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
 
     const puebloOuterBlocks = [
       [-89, -23, "p_out_w1"], [-89, 23, "p_out_w2"], [-47, 23, "p_out_c2"],
@@ -401,7 +402,6 @@ window.World3D = {
       [-47, 115, "p_out_s1"], [-89, 115, "p_out_s2"], [-131, 115, "p_out_s3"]
     ];
     puebloOuterBlocks.forEach(([bx, bz, pfx], idx) => {
-      if (pfx === "p_out_n2") return;
       this.buildBlock6(bx, bz, pfx, [
         { kind: idx % 2 === 0 ? "empty_lot" : "built_house", price: 75000 },
         { kind: "bot_work", price: 82000 },
@@ -547,7 +547,7 @@ window.World3D = {
       const mesh = this.createAnimalMesh("bull", 0x1c1917);
       mesh.position.set(x, 0, z);
       this.scene.add(mesh);
-      this.bulls.push({ id: `bull_${i}`, mesh, homeX: x, homeZ: z, hitCd: 0, hp: 90, dead: false, respawnAt: 0 });
+      this.bulls.push({ id: `bull_${i}`, mesh, homeX: x, homeZ: z, hitCd: 0, hp: 90, dead: false, respawnAt: 0, angryUntil: 0 });
     });
 
     [
@@ -686,6 +686,7 @@ window.World3D = {
     }
     g.position.set(x, 0, z); this.scene.add(g);
     this.addBoxCollider(x, z, w, d);
+    this.mapBuildings.push({ id, x, z, w, d, type });
     this.places.push({ id, label, emoji, type, x, z: z + (z < 0 ? d / 2 + 2.2 : -d / 2 - 2.2), radius: 5.5 });
   },
 
@@ -710,6 +711,7 @@ window.World3D = {
     g.add(trunk, crown);
     g.position.set(x, 0, z);
     this.scene.add(g);
+    this.mapBuildings.push({ id, x, z, w: 8.5, d: 6.8, type: "park" });
     this.places.push({ id, label, emoji: "💪", type: "gym", x, z, radius: 5.5 });
   },
 
@@ -732,6 +734,7 @@ window.World3D = {
 
     g.position.set(x, 0, z); this.scene.add(g);
     this.houseMeshes[id] = { walls, door, roof, forSaleSign, kind };
+    this.mapBuildings.push({ id, x, z, w: 8.2, d: 6.6, type: kind });
     this.places.push({
       id, label, kind, price,
       emoji: kind === "empty_lot" ? "🟩" : kind === "built_house" ? "🏡" : "🧱",
@@ -919,10 +922,10 @@ window.World3D = {
 
   buildPoliceCars() {
     [
-      { id: "pcar_0", x: -95, z: -46, dir: 1, minX: -148, maxX: -22, homeZ: -46, city: "pueblo" },
-      { id: "pcar_1", x: 95, z: -46, dir: -1, minX: 22, maxX: 148, homeZ: -46, city: "orden" },
-      { id: "pcar_2", x: -85, z: 46, dir: -1, minX: -148, maxX: -22, homeZ: 46, city: "pueblo" },
-      { id: "pcar_3", x: 85, z: 46, dir: 1, minX: 22, maxX: 148, homeZ: 46, city: "orden" }
+      { id: "pcar_0", x: -95, z: -46, dir: 1, minX: -148, maxX: -14, homeZ: -46, city: "pueblo" },
+      { id: "pcar_1", x: 95, z: -46, dir: -1, minX: 14, maxX: 148, homeZ: -46, city: "orden" },
+      { id: "pcar_2", x: -85, z: 46, dir: -1, minX: -148, maxX: -14, homeZ: 46, city: "pueblo" },
+      { id: "pcar_3", x: 85, z: 46, dir: 1, minX: 14, maxX: 148, homeZ: 46, city: "orden" }
     ].forEach(p => {
       const mesh = this.createCarMesh(0x0f172a, false, true, false);
       mesh.position.set(p.x, 0, p.z);
@@ -956,18 +959,22 @@ window.World3D = {
     });
   },
 
+  /* Ejército anclado estrictamente a su ciudad (nunca cambia de margen) */
   buildBridgeArmy() {
     [
-      { x: -13, z: -4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
-      { x: -13, z: 4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
-      { x: 13, z: -4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: 1 },
-      { x: 13, z: 4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: -1 }
+      { x: -13, z: -4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
+      { x: -13, z: 4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
+      { x: 13, z: -4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: 1 },
+      { x: 13, z: 4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: -1 }
     ].forEach(a => {
       const m = this.createHumanoid(a.col, false, a.cap);
       m.position.set(a.x, 0, a.z);
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
-      this.armyBots.push({ mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, label: a.label, dir: a.dir, hitCd: 0 });
+      this.armyBots.push({
+        mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, homeCity: a.homeCity,
+        minX: a.minX, maxX: a.maxX, label: a.label, dir: a.dir, hitCd: 0
+      });
     });
   },
 
