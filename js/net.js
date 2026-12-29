@@ -1,6 +1,6 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, PITO, RADIO Y ESCONDITES EN VIVO */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, RADIO Y ESCONDITES */
 const NetSync = {
-  db: null, enabled: false, _discSet: false,
+  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null,
 
   init() {
     try {
@@ -10,9 +10,7 @@ const NetSync = {
       this.listenServerTime();
       this.listenHost();
       this.listenEntities();
-      this.listenHidingSpots();
       this.listenShots();
-      this.listenHorns();
       this.listenPosts();
       this.listenPlayers();
       this.listenUsers();
@@ -109,33 +107,6 @@ const NetSync = {
     });
   },
 
-  // Sincronización en tiempo real de los 6 círculos negros (desaparece para el rival si alguien llega primero)
-  listenHidingSpots() {
-    this.db.ref("world/hidingSpots").on("value", snap => {
-      const data = snap.val() || {};
-      state.hidingSpotsUsed = data;
-      if (window.World3D && World3D.hidingSpots) {
-        World3D.hidingSpots.forEach(s => {
-          const usedPeriod = data[s.id];
-          s.mesh.visible = (usedPeriod !== state.lastPeriodKey);
-        });
-      }
-    });
-  },
-
-  claimHidingSpot(spotId, periodKey) {
-    state.hidingSpotsUsed[spotId] = periodKey;
-    if (this.enabled && spotId) {
-      this.db.ref("world/hidingSpots/" + spotId).set(periodKey);
-    }
-  },
-
-  resetHidingSpots() {
-    if (this.enabled && state.isHost) {
-      this.db.ref("world/hidingSpots").set({});
-    }
-  },
-
   updateDrivenCar(carId, x, z, rotY, parked = false, sold = false) {
     if (!this.enabled || !carId) return;
     if (sold) {
@@ -171,22 +142,6 @@ const NetSync = {
     });
   },
 
-  broadcastHorn(x, z) {
-    if (!this.enabled || !state.playerId) return;
-    this.db.ref("horns").push({ by: state.playerId, x: r1(x), z: r1(z), ts: serverNow() });
-  },
-
-  listenHorns() {
-    this.db.ref("horns").limitToLast(10).on("child_added", snap => {
-      const h = snap.val();
-      if (!h || !state.started) return;
-      if (h.by === state.playerId) return;
-      if (serverNow() - (h.ts || 0) > 2500) return;
-      const dist = Math.hypot(h.x - state.player.x, h.z - state.player.z);
-      SoundFX.honk(SoundFX.volForDist(dist, 48));
-    });
-  },
-
   listenUsers() {
     this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
   },
@@ -201,7 +156,7 @@ const NetSync = {
         const isAuto = val.type === "alert" || val.author === "Sistema";
         const ttl = isAuto ? GAME_CONFIG.postTtlSystemMs : GAME_CONFIG.postTtlUserMs;
         if (now - (val.ts || 0) > ttl) {
-          this.db.ref("posts/" + id).remove();
+          if (state.isHost) this.db.ref("posts/" + id).remove();
         } else {
           valid.push({ id, ...val });
         }
@@ -374,12 +329,15 @@ const NetSync = {
     state.activeChatPeer = peer;
     if (!this.enabled) return;
     const room = this.chatRoomId(state.player.user, peer);
-    this.db.ref("chats/" + room).limitToLast(30).off();
-    this.db.ref("chats/" + room).limitToLast(30).on("value", snap => {
+    const ref = this.db.ref("chats/" + room).limitToLast(30);
+    if (this._chatRef && this._chatCb) this._chatRef.off("value", this._chatCb);
+    this._chatRef = ref;
+    this._chatCb = snap => {
       const data = snap.val() || {};
       state.privateMessages = Object.values(data).sort((a, b) => (a.ts || 0) - (b.ts || 0));
       if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "contacts") PhoneUI.render();
-    });
+    };
+    ref.on("value", this._chatCb);
   },
 
   sendPrivateMsg(peer, text) {
