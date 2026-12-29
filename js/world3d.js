@@ -1,4 +1,4 @@
-/* MOTOR 3D OPTIMIZADO PARA MÓVIL CON INTERPOLACIÓN, IDs FIJOS PARA SINCRONIZACIÓN Y GRÁFICOS MEJORADOS */
+/* MOTOR 3D OPTIMIZADO PARA MÓVIL CON INTERPOLACIÓN, LOTES ALINEADOS Y ANIMACIONES DE ACCIÓN */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
@@ -22,7 +22,7 @@ window.World3D = {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.shadowMap.enabled = false; // Más fluido en móvil
+    this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
 
     this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.78);
@@ -108,11 +108,12 @@ window.World3D = {
       this.places.push({ id, label: "Vitrina / Pesca ($500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
     });
 
-    [[-118, 92, "cultivo_p", "Cultivos Pueblo"], [118, 92, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
-      const field = new THREE.Mesh(new THREE.BoxGeometry(20, 0.25, 16), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
+    // Cultivos en los límites exteriores de las ciudades (fuera de calles y lotes)
+    [[-124, 112, "cultivo_p", "Cultivos Pueblo"], [124, 112, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
+      const field = new THREE.Mesh(new THREE.BoxGeometry(18, 0.25, 14), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
       field.position.set(x, 0.12, z); this.scene.add(field);
-      for (let i = -7; i <= 7; i += 4.5) {
-        const row = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.7, 13), new THREE.MeshLambertMaterial({ color: 0x16a34a }));
+      for (let i = -6; i <= 6; i += 4) {
+        const row = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.7, 11), new THREE.MeshLambertMaterial({ color: 0x16a34a }));
         row.position.set(x + i, 0.55, z); this.scene.add(row);
       }
       this.places.push({ id, label, emoji: "🌾", type: "farm", x, z, radius: 10 });
@@ -228,14 +229,14 @@ window.World3D = {
       this.streetDogs.push({ id: d.id, mesh, homeX: d.x, homeZ: d.z, dir: 1, tamed: false });
     });
 
-    [[-42, 26], [-50, 26], [-116, 32], [-106, 32], [-116, 40], [-106, 40]].forEach(([x, z], i) => {
+    [[-42, 26], [-50, 26], [-118, -32], [-126, -32]].forEach(([x, z], i) => {
       const mesh = this.createAnimalMesh("cow", 0xf8fafc);
       mesh.position.set(x, 0, z); this.scene.add(mesh);
       this.cows.push({ id: `cow_${i}`, mesh, homeX: x, homeZ: z, dir: 1 });
       this.places.push({ id: `cow_${i}`, label: "Ordeñar Vaca (Balde)", emoji: "🐄", type: "cow", x, z, radius: 5.0 });
     });
 
-    [[-120, -86], [-120, -20], [-120, 75], [120, -86], [120, 20], [120, 75]].forEach(([x, z], i) => {
+    [[-122, -86], [-122, -20], [122, -86], [122, 20]].forEach(([x, z], i) => {
       const mesh = this.createAnimalMesh("bull", 0x1c1917);
       mesh.position.set(x, 0, z); this.scene.add(mesh);
       this.bulls.push({ id: `bull_${i}`, mesh, homeX: x, homeZ: z, hitCd: 0, hp: 90, dead: false, respawnAt: 0 });
@@ -313,7 +314,7 @@ window.World3D = {
     return true;
   },
 
-  buildBuilding(x, z, id, label, emoji, type, color, w = 8, d = 7, h = 4.6) {
+  buildBuilding(x, z, id, label, emoji, type, color, w = 9, d = 8, h = 4.6) {
     const g = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
     base.position.y = h / 2; g.add(base);
@@ -337,17 +338,17 @@ window.World3D = {
 
   buildHousePlot(x, z, id, label, price, kind = "bot_work") {
     const g = new THREE.Group();
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.3, 8), new THREE.MeshLambertMaterial({ color: kind === "empty_lot" ? 0x4ade80 : 0x94a3b8 }));
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.3, 7.5), new THREE.MeshLambertMaterial({ color: kind === "empty_lot" ? 0x4ade80 : 0x94a3b8 }));
     floor.position.y = 0.15; g.add(floor);
-    const signPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.18), new THREE.MeshLambertMaterial({ color: 0xffffff })); signPost.position.set(0, 1.0, 3.2);
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.16), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); signBoard.position.set(0, 2.0, 3.2);
+    const signPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.18), new THREE.MeshLambertMaterial({ color: 0xffffff })); signPost.position.set(0, 1.0, 2.9);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.16), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); signBoard.position.set(0, 2.0, 2.9);
     const forSaleSign = new THREE.Group(); forSaleSign.add(signPost, signBoard); forSaleSign.visible = kind === "empty_lot"; g.add(forSaleSign);
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.4, 6.2), new THREE.MeshLambertMaterial({ color: 0xfed7aa })); walls.position.y = 1.8; walls.visible = false; g.add(walls);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.0, 0.15), new THREE.MeshLambertMaterial({ color: 0x451a03 })); door.position.set(0, 1.0, 3.15); door.visible = false; g.add(door);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.4, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.7; roof.rotation.y = Math.PI / 4; roof.visible = false; g.add(roof);
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.4, 5.8), new THREE.MeshLambertMaterial({ color: 0xfed7aa })); walls.position.y = 1.8; walls.visible = false; g.add(walls);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.0, 0.15), new THREE.MeshLambertMaterial({ color: 0x451a03 })); door.position.set(0, 1.0, 2.95); door.visible = false; g.add(door);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 2.4, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.7; roof.rotation.y = Math.PI / 4; roof.visible = false; g.add(roof);
     g.position.set(x, 0, z); this.scene.add(g);
     this.houseMeshes[id] = { walls, door, roof, forSaleSign, kind };
-    this.places.push({ id, label, kind, price, emoji: kind === "empty_lot" ? "🟩" : "🧱", type: "house", x, z: z + (z < 0 ? 5.6 : -5.6), radius: 6.0 });
+    this.places.push({ id, label, kind, price, emoji: kind === "empty_lot" ? "🟩" : "🧱", type: "house", x, z: z + (z < 0 ? 5.2 : -5.2), radius: 5.5 });
   },
 
   updateHouseVisuals() {
@@ -366,8 +367,9 @@ window.World3D = {
   },
 
   buildCities() {
+    // Edificios principales centrados dentro de sus cuadras (sin pisar calles)
     this.buildBuilding(-47, -23, "tienda_p", "Tienda Pueblo", "🏪", "shop", 0xfacc15);
-    this.buildBuilding(-47, -69, "gov_p", "Gobernación Pueblo", "🏛️", "governor", 0x854d0e, 10, 8, 5.8);
+    this.buildBuilding(-47, -69, "gov_p", "Gobernación Pueblo", "🏛️", "governor", 0x854d0e, 11, 9, 5.8);
     this.buildBuilding(-89, -23, "ferret_p", "Ferretería Pueblo", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(-89, 23, "hosp_p", "Hospital Pueblo", "🏥", "hospital", 0xf8fafc);
     this.buildBuilding(-47, 23, "taller_p", "Taller Pueblo", "🔧", "workshop", 0x334155);
@@ -375,34 +377,39 @@ window.World3D = {
     this.buildBuilding(-100, -108, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7, 6, 3.6);
 
     this.buildBuilding(47, -23, "tienda_o", "Supermercado Orden", "🏪", "shop", 0x3b82f6);
-    this.buildBuilding(47, -69, "gov_o", "Gobernación Orden", "🏛️", "governor", 0x1e3a8a, 10, 8, 5.8);
+    this.buildBuilding(47, -69, "gov_o", "Gobernación Orden", "🏛️", "governor", 0x1e3a8a, 11, 9, 5.8);
     this.buildBuilding(89, -23, "ferret_o", "Ferretería Orden", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(89, 23, "hosp_o", "Clínica Central", "🏥", "hospital", 0xf8fafc);
     this.buildBuilding(47, 23, "taller_o", "Taller Orden", "🔧", "workshop", 0x334155);
     this.buildBuilding(89, -69, "pol_o", "Estación Policía Orden", "🚔", "police_station", 0x1e3a8a);
 
-    const blockRows = [-69, -23, 23, 69];
-    const westCols = [-47, -89, -124];
-    const eastCols = [47, 89, 124];
-    const offsets = [[-10, -8], [0, -8], [10, -8], [-10, 8], [0, 8], [10, 8]];
+    // Parques alineados en sus propias cuadras
+    const parkP = new THREE.Mesh(new THREE.BoxGeometry(18, 0.22, 14), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
+    parkP.position.set(-89, 0.11, 69); this.scene.add(parkP);
+    this.places.push({ id: "park_p", label: "Parque Pueblo", emoji: "🌳", type: "gym", x: -89, z: 69, radius: 7 });
 
-    westCols.forEach((bx, ci) => blockRows.forEach((bz, ri) => offsets.forEach(([ox, oz], oi) => {
-      const x = bx + ox, z = bz + oz;
-      if (this.places.some(p => Math.hypot(p.x - x, p.z - z) < 9)) return;
-      const id = `lp_${ci}_${ri}_${oi}`;
-      const isWork = oi === 0 && ri === 0;
-      this.buildHousePlot(x, z, id, isWork ? "Obra Pueblo" : `Lote P${ci}${ri}-${oi+1}`, isWork ? 85000 : 65000 + (ri * 8000), isWork ? "bot_work" : "empty_lot");
-    })));
-    eastCols.forEach((bx, ci) => blockRows.forEach((bz, ri) => offsets.forEach(([ox, oz], oi) => {
-      const x = bx + ox, z = bz + oz;
-      if (this.places.some(p => Math.hypot(p.x - x, p.z - z) < 9)) return;
-      const id = `lo_${ci}_${ri}_${oi}`;
-      const isWork = oi === 0 && ri === 0;
-      this.buildHousePlot(x, z, id, isWork ? "Obra Orden" : `Lote O${ci}${ri}-${oi+1}`, isWork ? 110000 : 85000 + (ri * 10000), isWork ? "bot_work" : "empty_lot");
-    })));
-    const park = new THREE.Mesh(new THREE.BoxGeometry(12, 0.2, 10), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
-    park.position.set(89, 0.1, 69); this.scene.add(park);
-    this.places.push({ id: "park_o", label: "Parque Entrenamiento", emoji: "💪", type: "gym", x: 89, z: 69, radius: 6 });
+    const parkO = new THREE.Mesh(new THREE.BoxGeometry(18, 0.22, 14), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
+    parkO.position.set(89, 0.11, 69); this.scene.add(parkO);
+    this.places.push({ id: "park_o", label: "Parque Entrenamiento", emoji: "💪", type: "gym", x: 89, z: 69, radius: 7 });
+
+    // Lotes estrictamente dentro de las cuadras libres (evita calles y edificios)
+    const lotBlocksPueblo = [
+      { cx: -47, cz: 69, kind: "bot_work", name: "Obra Pueblo" },
+      { cx: -47, cz: 69, ox: 10, oz: 0, kind: "empty_lot", name: "Lote Pueblo" },
+      { cx: -47, cz: 69, ox: -10, oz: 0, kind: "empty_lot", name: "Lote Pueblo" }
+    ];
+    lotBlocksPueblo.forEach((b, i) => {
+      this.buildHousePlot(b.cx + (b.ox || 0), b.cz + (b.oz || 0), `lp_clean_${i}`, b.name, b.kind === "bot_work" ? 85000 : 70000, b.kind);
+    });
+
+    const lotBlocksOrden = [
+      { cx: 47, cz: 69, kind: "bot_work", name: "Obra Orden" },
+      { cx: 47, cz: 69, ox: 10, oz: 0, kind: "empty_lot", name: "Lote Orden" },
+      { cx: 47, cz: 69, ox: -10, oz: 0, kind: "empty_lot", name: "Lote Orden" }
+    ];
+    lotBlocksOrden.forEach((b, i) => {
+      this.buildHousePlot(b.cx + (b.ox || 0), b.cz + (b.oz || 0), `lo_clean_${i}`, b.name, b.kind === "bot_work" ? 110000 : 90000, b.kind);
+    });
   },
 
   createHumanoid(torsoColor = 0xeab308, isFemale = false, capColor = null) {
@@ -430,19 +437,43 @@ window.World3D = {
     const legL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants); legL.position.set(-0.22, 0.58, 0);
     const legR = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants); legR.position.set(0.22, 0.58, 0);
     g.add(armL, armR, legL, legR);
-    g.userData = { armL, armR, legL, legR, walkPhase: Math.random() * Math.PI * 2 };
+    g.userData = { armL, armR, legL, legR, torso, head, walkPhase: Math.random() * Math.PI * 2 };
     return g;
   },
 
-  animateHumanoid(mesh, speed, dt) {
+  animateHumanoid(mesh, speed, dt, actionMode = null) {
     if (!mesh || !mesh.userData) return;
     const { armL, armR, legL, legR } = mesh.userData;
-    if (speed > 0.3) {
-      mesh.userData.walkPhase = (mesh.userData.walkPhase || 0) + dt * (speed > 10 ? 7.0 : 4.5);
-      const s = Math.sin(mesh.userData.walkPhase) * 0.28;
-      armL.rotation.x = s * 0.8; armR.rotation.x = -s * 0.8; legL.rotation.x = -s; legR.rotation.x = s;
+    mesh.userData.walkPhase = (mesh.userData.walkPhase || 0) + dt * (actionMode ? 8.5 : (speed > 10 ? 7.5 : 4.8));
+    const s = Math.sin(mesh.userData.walkPhase);
+
+    if (actionMode === "farm") {
+      // Se agacha hacia adelante y mueve las manos cosechando
+      mesh.rotation.x = 0.45;
+      mesh.position.y = -0.32 + Math.abs(s) * 0.08;
+      armL.rotation.x = -0.9 + s * 0.35;
+      armR.rotation.x = -0.9 - s * 0.35;
+      legL.rotation.x = -0.35;
+      legR.rotation.x = -0.35;
+    } else if (actionMode === "work") {
+      // Movimiento de construcción / martillar
+      mesh.rotation.x = 0.22;
+      mesh.position.y = -0.14;
+      armR.rotation.x = -1.2 + s * 0.7;
+      armL.rotation.x = -0.5;
+      legL.rotation.x = -0.15;
+      legR.rotation.x = 0.15;
     } else {
-      armL.rotation.x *= 0.82; armR.rotation.x *= 0.82; legL.rotation.x *= 0.82; legR.rotation.x *= 0.82;
+      mesh.rotation.x = 0;
+      mesh.position.y = 0;
+      if (speed > 0.3) {
+        const a = s * 0.32;
+        armL.rotation.x = a * 0.85; armR.rotation.x = -a * 0.85;
+        legL.rotation.x = -a; legR.rotation.x = a;
+      } else {
+        armL.rotation.x *= 0.82; armR.rotation.x *= 0.82;
+        legL.rotation.x *= 0.82; legR.rotation.x *= 0.82;
+      }
     }
   },
 
@@ -511,22 +542,22 @@ window.World3D = {
     [[-46, 8], [-86, -12], [46, -8], [86, -12]].forEach(([x, z], i) => {
       const m = this.createHumanoid(0x1e3a8a, false, 0x0f172a);
       m.position.set(x, 0, z); this.scene.add(m);
-      this.policeBots.push({ id: `pbot_${i}`, mesh: m, homeX: x, homeZ: z, hitCd: 0, hp: 220, dead: false, respawnAt: 0 });
+      this.policeBots.push({ id: `pbot_${i}`, label: "👮 Policía", mesh: m, homeX: x, homeZ: z, hitCd: 0, hp: 220, dead: false, respawnAt: 0 });
     });
   },
 
   buildBridgeArmy() {
     [
-      { x: -13, z: -4.5, faction: "pueblo", col: 0x365314, cap: 0xfacc15 },
-      { x: -13, z: 4.5, faction: "pueblo", col: 0x365314, cap: 0xfacc15 },
-      { x: 13, z: -4.5, faction: "orden", col: 0x1e3a8a, cap: 0x3b82f6 },
-      { x: 13, z: 4.5, faction: "orden", col: 0x1e3a8a, cap: 0x3b82f6 }
+      { x: -13, z: -4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15 },
+      { x: -13, z: 4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15 },
+      { x: 13, z: -4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6 },
+      { x: 13, z: 4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6 }
     ].forEach(a => {
       const m = this.createHumanoid(a.col, false, a.cap);
       m.position.set(a.x, 0, a.z);
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
-      this.armyBots.push({ mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, hitCd: 0 });
+      this.armyBots.push({ mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, label: a.label, hitCd: 0 });
     });
   },
 
@@ -556,7 +587,6 @@ window.World3D = {
     });
   },
 
-  // Interpolación suave de jugadores remotos a 60 FPS
   interpolateOtherPlayers(dt) {
     const factor = Math.min(1, dt * 14);
     Object.entries(this.otherTargets).forEach(([id, p]) => {
@@ -566,7 +596,7 @@ window.World3D = {
       m.position.x += (p.x - m.position.x) * factor;
       m.position.z += (p.z - m.position.z) * factor;
       m.rotation.y = p.rotY || 0;
-      m.visible = !p.carId; // Si va en un carro sincronizado, oculta el muñeco a pie
+      m.visible = !p.carId;
       this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt);
     });
   },
