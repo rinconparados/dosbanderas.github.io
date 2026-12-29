@@ -1,4 +1,4 @@
-/* CONFIGURACIÓN GLOBAL, ESTADO Y UTILIDADES */
+/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y UTILIDADES */
 const GAME_CONFIG = {
   worldHalf: 136,
   riverMinX: -12,
@@ -10,8 +10,10 @@ const GAME_CONFIG = {
   sprintSpeed: 15,
   carSpeed: 24,
   rodRentCost: 500,
-  postTtlUserMs: 2 * 24 * 60 * 60 * 1000,   // 2 días
-  postTtlSystemMs: 2 * 60 * 60 * 1000       // 2 horas
+  netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
+  netHostMs: 140,                            // Host sincroniza patrullas/vacas/carros
+  postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
+  postTtlSystemMs: 2 * 60 * 60 * 1000        // 2 horas
 };
 
 const FIREBASE_CONFIG = {
@@ -35,9 +37,11 @@ const state = {
   deathCause: "hospital",
   busyAction: null,
   playerId: null,
+  isHost: false,
+  hostId: null,
+  serverTimeOffset: 0,
   activeMission: null,
   worldEvent: null,
-  nextEventAt: Date.now() + 45000,
   allUsers: {},
   carHitPlayerCd: 0,
   miniGame: null,
@@ -46,8 +50,9 @@ const state = {
   armyHitCd: 0,
   bullsAngryUntil: 0,
   gpsTarget: null,
-  trafficPhase: 0, // 0: horizontal verde, 1: vertical verde
-  trafficTimer: 0,
+  trafficPhase: 0,
+  lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "" },
+  remoteEntities: { cars: {}, policeCars: {}, policeBots: {}, cows: {}, bulls: {}, dogs: {} },
   player: {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
     verified: false, isPolice: false,
@@ -62,7 +67,7 @@ const state = {
     equippedWeapon: null,
     rodUses: 0,
     ownedCar: null,
-    garagedCar: null, // Máximo 1 carro
+    garagedCar: null,
     children: [],
     contacts: [],
     wantedUntil: 0,
@@ -86,8 +91,13 @@ const state = {
   attackAnimTime: 0
 };
 
+function serverNow() {
+  return Date.now() + (state.serverTimeOffset || 0);
+}
+
 const fmtCOP = (n) => "$" + Math.round(n || 0).toLocaleString("es-CO");
 const cleanUser = (u) => (u || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+const r1 = (n) => Math.round((n || 0) * 10) / 10;
 
 function getMaxHP() {
   return 100 + Math.max(0, state.player.strength - 10) * 2;
@@ -99,10 +109,6 @@ function getPayMultiplier() {
   else if (state.player.level >= 8) mult = 1.20;
   if (state.bridgeFlag === state.player.faction) mult += 0.10;
   return mult;
-}
-
-function getDiscountMultiplier() {
-  return state.player.level >= 8 ? 0.80 : 1.0;
 }
 
 function getMyOwnedHouseId() {
