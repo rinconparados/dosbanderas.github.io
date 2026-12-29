@@ -1,4 +1,4 @@
-/* MOTOR 3D: 6 ESPACIOS POR CUADRA (EDIFICIOS + LOTES), LINTERNA REAL Y CUERDA PARA VACAS */
+/* MOTOR 3D: 6 ESPACIOS POR CUADRA, PARQUES CON MÁQUINAS, LINTERNA REAL Y CUERDA PARA VACAS */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
@@ -109,7 +109,6 @@ window.World3D = {
       this.places.push({ id, label: "Vitrina / Pesca ($500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
     });
 
-    // Cultivos en los límites exteriores de las ciudades
     [[-124, 112, "cultivo_p", "Cultivos Pueblo"], [124, 112, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
       const field = new THREE.Mesh(new THREE.BoxGeometry(18, 0.25, 14), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
       field.position.set(x, 0.12, z); this.scene.add(field);
@@ -275,7 +274,6 @@ window.World3D = {
     pistol.position.set(0.62, 1.62, 0.45); pistol.visible = false;
     this.pistolMesh = pistol; this.playerMesh.add(pistol);
 
-    // Linterna real (SpotLight) unida al jugador
     this.flashlight = new THREE.SpotLight(0xfffbeb, 0, 26, Math.PI / 4, 0.4, 1);
     this.flashlight.position.set(0, 2.1, 0.4);
     this.flashlightTarget = new THREE.Object3D();
@@ -348,11 +346,32 @@ window.World3D = {
   },
 
   buildParkSlot(x, z, id, label) {
+    const g = new THREE.Group();
     const p = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.22, 6.8), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
-    p.position.set(x, 0.11, z); this.scene.add(p);
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 0.9), new THREE.MeshLambertMaterial({ color: 0x78350f }));
-    bench.position.set(x, 0.4, z); this.scene.add(bench);
-    this.places.push({ id, label, emoji: "🌳", type: "gym", x, z, radius: 5.2 });
+    p.position.y = 0.11; g.add(p);
+
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.8), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+    bench.position.set(-2.2, 0.4, 1.8); g.add(bench);
+
+    const metal = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), metal); postL.position.set(1.2, 1.2, -1.2);
+    const postR = postL.clone(); postR.position.x = 3.0;
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.0, 8), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+    bar.rotation.z = Math.PI / 2; bar.position.set(2.1, 2.2, -1.2);
+    g.add(postL, postR, bar);
+
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.6), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    rack.position.set(2.1, 0.55, 1.5); g.add(rack);
+
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 2.0, 6), new THREE.MeshLambertMaterial({ color: 0x5c3a21 }));
+    trunk.position.set(-2.8, 1.0, -1.8);
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2, 0), new THREE.MeshLambertMaterial({ color: 0x15803d }));
+    crown.position.set(-2.8, 2.6, -1.8);
+    g.add(trunk, crown);
+
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.places.push({ id, label, emoji: "💪", type: "gym", x, z, radius: 5.5 });
   },
 
   buildHousePlot(x, z, id, label, price, kind = "bot_work") {
@@ -394,9 +413,7 @@ window.World3D = {
   },
 
   buildCities() {
-    // TODAS LAS CUADRAS CON 6 ESPACIOS (3 AL FRENTE + 3 ATRÁS)
     // --- CIUDAD DEL PUEBLO (Oeste) ---
-    // Cuadra Central Norte (-47, -23): 3 edificios al frente + 3 lotes/obras atrás
     this.buildBuilding(-57, -15, "tienda_p", "Tienda Pueblo", "🏪", "shop", 0xfacc15);
     this.buildBuilding(-47, -15, "ferret_p", "Ferretería Pueblo", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(-37, -15, "taller_p", "Taller Pueblo", "🔧", "workshop", 0x334155);
@@ -404,7 +421,6 @@ window.World3D = {
     this.buildHousePlot(-47, -31, "lp_cn_1", "Obra Central Pueblo", 85000, "bot_work");
     this.buildHousePlot(-37, -31, "lp_cn_2", "Lote Central Pueblo", 75000, "empty_lot");
 
-    // Cuadra Gobierno Pueblo (-47, -69): Gobernación en esquina + Policía + Hospital + 3 lotes atrás
     this.buildBuilding(-57, -61, "gov_p", "Gobernación Pueblo", "🏛️", "governor", 0x854d0e);
     this.buildBuilding(-47, -61, "pol_p", "Estación Policía Pueblo", "🚔", "police_station", 0x1e3a8a);
     this.buildBuilding(-37, -61, "hosp_p", "Hospital Pueblo", "🏥", "hospital", 0xf8fafc);
@@ -412,7 +428,6 @@ window.World3D = {
     this.buildHousePlot(-47, -77, "lp_gov_1", "Obra Gobierno", 90000, "bot_work");
     this.buildHousePlot(-37, -77, "lp_gov_2", "Lote Gobierno", 80000, "empty_lot");
 
-    // Cuadra Parque Pueblo (-89, 69): Parque en esquina + 5 lotes/construcciones (6 total)
     this.buildParkSlot(-99, 61, "park_p", "Parque Pueblo");
     this.buildHousePlot(-89, 61, "lp_pk_0", "Obra Parque", 85000, "bot_work");
     this.buildHousePlot(-79, 61, "lp_pk_1", "Lote Parque", 70000, "empty_lot");
@@ -420,16 +435,13 @@ window.World3D = {
     this.buildHousePlot(-89, 77, "lp_pk_3", "Lote Parque", 70000, "empty_lot");
     this.buildHousePlot(-79, 77, "lp_pk_4", "Obra Parque", 85000, "bot_work");
 
-    // Cuadra Residencial Pueblo (-47, 69): 6 lotes/obras
     [[-10, -7], [0, -7], [10, -7], [-10, 7], [0, 7], [10, 7]].forEach(([ox, oz], i) => {
       this.buildHousePlot(-47 + ox, 69 + oz, `lp_res_${i}`, i % 3 === 0 ? "Obra Pueblo" : `Lote Pueblo ${i + 1}`, i % 3 === 0 ? 85000 : 70000, i % 3 === 0 ? "bot_work" : "empty_lot");
     });
 
-    // Mercado Clandestino
     this.buildBuilding(-100, -108, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
 
     // --- CIUDAD DEL ORDEN (Este) ---
-    // Cuadra Central Norte (47, -23): 3 edificios al frente + 3 lotes/obras atrás
     this.buildBuilding(37, -15, "tienda_o", "Supermercado Orden", "🏪", "shop", 0x3b82f6);
     this.buildBuilding(47, -15, "ferret_o", "Ferretería Orden", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(57, -15, "taller_o", "Taller Orden", "🔧", "workshop", 0x334155);
@@ -437,7 +449,6 @@ window.World3D = {
     this.buildHousePlot(47, -31, "lo_cn_1", "Obra Central Orden", 110000, "bot_work");
     this.buildHousePlot(57, -31, "lo_cn_2", "Lote Central Orden", 95000, "empty_lot");
 
-    // Cuadra Gobierno Orden (47, -69): Gobernación en esquina + Policía + Clínica + 3 lotes atrás
     this.buildBuilding(37, -61, "gov_o", "Gobernación Orden", "🏛️", "governor", 0x1e3a8a);
     this.buildBuilding(47, -61, "pol_o", "Estación Policía Orden", "🚔", "police_station", 0x1e3a8a);
     this.buildBuilding(57, -61, "hosp_o", "Clínica Central", "🏥", "hospital", 0xf8fafc);
@@ -445,7 +456,6 @@ window.World3D = {
     this.buildHousePlot(47, -77, "lo_gov_1", "Obra Gobierno", 110000, "bot_work");
     this.buildHousePlot(57, -77, "lo_gov_2", "Lote Gobierno", 95000, "empty_lot");
 
-    // Cuadra Parque Orden (89, 69): Parque en esquina + 5 lotes/construcciones (6 total)
     this.buildParkSlot(79, 61, "park_o", "Parque Entrenamiento");
     this.buildHousePlot(89, 61, "lo_pk_0", "Obra Parque", 110000, "bot_work");
     this.buildHousePlot(99, 61, "lo_pk_1", "Lote Parque", 90000, "empty_lot");
@@ -453,7 +463,6 @@ window.World3D = {
     this.buildHousePlot(89, 77, "lo_pk_3", "Lote Parque", 90000, "empty_lot");
     this.buildHousePlot(99, 77, "lo_pk_4", "Obra Parque", 110000, "bot_work");
 
-    // Cuadra Residencial Orden (47, 69): 6 lotes/obras
     [[-10, -7], [0, -7], [10, -7], [-10, 7], [0, 7], [10, 7]].forEach(([ox, oz], i) => {
       this.buildHousePlot(47 + ox, 69 + oz, `lo_res_${i}`, i % 3 === 0 ? "Obra Orden" : `Lote Orden ${i + 1}`, i % 3 === 0 ? 110000 : 90000, i % 3 === 0 ? "bot_work" : "empty_lot");
     });
