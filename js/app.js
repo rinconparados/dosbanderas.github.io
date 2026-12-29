@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO: SINCRONIZACIÓN TOTAL, WALL SLIDING, TAXIS, PERSECUCIÓN POLICIAL CON DESPLIEGUE, VACAS QUIETAS Y SUPERVIVENCIA AJUSTADA */
+/* LÓGICA DEL JUEGO: LLUVIA, ESCONDITES DEL BOSQUE, PARLANTE/RADIO, POLICÍA POR CIUDAD Y LÍMITE DE 1.5H DEL JUEGO */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -38,8 +38,8 @@ const AuthUI = {
           user: userKey, name: rawUser, gender: this.gender, faction: this.faction,
           verified: false, isPolice: false, hp: 100, hunger: 100, thirst: 100, energy: 100,
           strength: 10, level: 1, xp: 0, power: 0, money: 15000,
-          bag: { pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1, botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0 },
-          hasDog: false, equippedWeapon: null, rodUses: 0, ownedCar: null, garagedCar: null, children: [], contacts: [], wantedUntil: 0,
+          bag: { pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1, botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0, parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0 },
+          hasDog: false, equippedWeapon: null, rodUses: 0, ownedCar: null, garagedCar: null, children: [], contacts: [], wantedUntil: 0, hiddenUntil: 0,
           lastSeen: serverNow(), x: this.faction === "pueblo" ? -38 : 38, z: 0, rotY: this.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2
         };
         if (NetSync.enabled) await NetSync.db.ref("users/" + userKey).set({ passHash, profile });
@@ -95,6 +95,22 @@ const PhoneUI = {
     this.render();
   },
   setFilter(f) { this.socialFilter = f; this.render(); },
+  toggleRadio() {
+    if ((state.player.bag.parlante || 0) <= 0) return showToast("Compra un 🔊 Parlante en la Ferretería primero");
+    state.radioOn = !state.radioOn;
+    SoundFX.ensure();
+    showToast(state.radioOn ? `🔊 Parlante encendido: ${RADIO_STATIONS[state.radioStation].name}` : "🔇 Parlante apagado");
+    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+    this.render();
+  },
+  setStation(idx) {
+    state.radioStation = idx;
+    state.radioOn = true;
+    SoundFX.ensure();
+    showToast(`📻 ${RADIO_STATIONS[idx].name}`);
+    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+    this.render();
+  },
   publish() {
     const inp = document.getElementById("post-input");
     const txt = (inp?.value || "").trim();
@@ -184,6 +200,8 @@ const PhoneUI = {
     } else if (this.tab === "bag") {
       const b = state.player.bag;
       el.innerHTML = `
+        <div class="action-item"><div><strong>📻 Radio / Parlante (${b.parlante || 0})</strong><small>Suena en tu hombro y lo escuchan todos</small></div><button class="action-btn" onclick="PhoneUI.toggleRadio()">${state.radioOn ? "Apagar" : "Prender"}</button></div>
+        ${b.parlante > 0 ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">${RADIO_STATIONS.map(s => `<button class="mini-btn" onclick="PhoneUI.setStation(${s.id})">${state.radioStation === s.id && state.radioOn ? "▶️ " : ""}${s.name}</button>`).join("")}</div>` : ""}
         <div class="action-item"><div><strong>🍞 Pan (${b.pan || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('pan')">Comer</button></div>
         <div class="action-item"><div><strong>💧 Agua (${b.agua || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('agua')">Beber</button></div>
         <div class="action-item"><div><strong>☕ Energizante/Café (${b.cafe || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('cafe')">Tomar</button></div>
@@ -197,7 +215,7 @@ const PhoneUI = {
     } else if (this.tab === "bank") {
       el.innerHTML = `<div class="action-item"><div><strong>Saldo</strong><small style="color:#4ade80;font-size:16px;font-weight:800;">${fmtCOP(state.player.money)}</small></div></div>`;
     } else if (this.tab === "stats") {
-      el.innerHTML = `<div class="stat-box"><strong>🏆 Nivel ${state.player.level}</strong><small>Poder: ${state.player.power} · Fuerza: ${state.player.strength} · ${state.isHost ? "🌐 Host Sala" : "⚡ Cliente"}</small></div>`;
+      el.innerHTML = `<div class="stat-box"><strong>🏆 Nivel ${state.player.level}</strong><small>Poder: ${state.player.power} · Fuerza: ${state.player.strength} · ${state.isHost ? "🌐 Host Sala" : "⚡ Cliente"} · ${state.isRaining ? "🌧️ Lloviendo" : "☀️ Despejado"}</small></div>`;
     }
   },
   drawGPS() {
@@ -212,7 +230,7 @@ const PhoneUI = {
     ctx.fillStyle = "#475569";
     [-138, -92, -46, 0, 46, 92, 138].forEach(z => ctx.fillRect(mapX(-156), mapZ(z - 4), mapX(156) - mapX(-156), 3));
     [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(mapX(x - 4), mapZ(-142), 3, mapZ(142) - mapZ(-142)));
-    World3D.places.forEach(p => { if (p.emoji && p.type !== "house") ctx.fillText(p.emoji, mapX(p.x), mapZ(p.z)); });
+    World3D.places.forEach(p => { if (p.emoji && p.type !== "house" && p.type !== "hide_spot") ctx.fillText(p.emoji, mapX(p.x), mapZ(p.z)); });
     if (state.gpsTarget) {
       ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath();
       ctx.moveTo(mapX(state.player.x), mapZ(state.player.z));
@@ -220,6 +238,7 @@ const PhoneUI = {
       ctx.stroke();
     }
     Object.values(state.otherPlayers).forEach(op => {
+      if (op.hid) return;
       ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
       ctx.beginPath(); ctx.arc(mapX(op.x), mapZ(op.z), 4, 0, Math.PI * 2); ctx.fill();
     });
@@ -247,6 +266,7 @@ function drawMiniMap() {
   [-138, -92, -46, 0, 46, 92, 138].forEach(z => ctx.fillRect(-420, toY(z - 5), 840, 10 * scale));
   [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(toX(x - 4.5), -420, 9 * scale, 840));
   Object.values(state.otherPlayers).forEach(op => {
+    if (op.hid) return;
     ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
     ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 4, 0, Math.PI * 2); ctx.fill();
   });
@@ -261,12 +281,17 @@ function drawMiniMap() {
 }
 
 const Game = {
-  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0,
+  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0, lastAmbientSfx: 0,
   toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); else document.exitFullscreen?.().catch(() => {}); },
   getSectorLabel() {
     const city = state.player.x < 0 ? "Pueblo" : "Orden";
     if (Math.abs(state.player.x) > 158 || Math.abs(state.player.z) > 144) return `${city} · Bosque`;
     return `${city} · ${state.player.z < -26 ? "Zona Norte" : state.player.z > 24 ? "Zona Sur" : "Av. Principal"}`;
+  },
+  setWanted() {
+    state.player.wantedUntil = serverNow() + 60000;
+    state.wantedCity = state.player.x < 0 ? "pueblo" : "orden";
+    state.wantedStartGameTime = (serverNow() / 1000) * 0.0018 * 24;
   },
   saveProfile() {
     const key = state.player.user; if (!key) return;
@@ -308,18 +333,22 @@ const Game = {
       NetSync.broadcastShot(state.player.x, state.player.z, state.player.rotY);
     } else SoundFX.hit();
 
+    if (state.player.hasDog) SoundFX.bark(0.9);
+
     Object.values(state.otherPlayers).forEach(op => {
+      if (op.hid) return;
       const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
       if (d <= range && op.user) {
         NetSync.sendCombatHit(op.user, dmg, w);
-        state.player.wantedUntil = serverNow() + 35000;
+        this.setWanted();
+        if (op.hasDog) SoundFX.bark(SoundFX.volForDist(d, 40));
         showToast(`🎯 Impactaste a @${op.user} (-${dmg} HP)`);
       }
     });
 
     World3D.policeBots.forEach(pb => {
       if (!pb.dead && Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) <= range) {
-        pb.hp -= dmg; state.player.wantedUntil = serverNow() + 40000;
+        pb.hp -= dmg; this.setWanted();
         if (pb.hp <= 0) { pb.dead = true; pb.respawnAt = serverNow() + 8000; pb.mesh.visible = false; state.player.money += 4000; showToast("👮 Policía eliminado (+$4.000)"); }
         NetSync.updateEntityDamage("policeBots", pb.id, pb.hp, pb.dead);
       }
@@ -327,7 +356,7 @@ const Game = {
 
     World3D.policeCars.forEach(pc => {
       if (!pc.dead && Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z) <= range + 1.5) {
-        pc.hp -= dmg; state.player.wantedUntil = serverNow() + 45000;
+        pc.hp -= dmg; this.setWanted();
         if (pc.hp <= 0) { pc.dead = true; pc.respawnAt = serverNow() + 12000; pc.mesh.visible = false; pc.officerOut = false; state.player.money += 7500; showToast("🚓 ¡Patrulla destruida! (+$7.500)"); }
         NetSync.updateEntityDamage("policeCars", pc.id, pc.hp, pc.dead);
       }
@@ -335,7 +364,7 @@ const Game = {
 
     World3D.npcs.forEach(n => {
       if (!n.dead && !n.inTaxi && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) <= range) {
-        n.hp -= dmg; state.player.wantedUntil = serverNow() + 25000;
+        n.hp -= dmg; this.setWanted();
         if (n.hp <= 0) { n.dead = true; n.respawnAt = serverNow() + 10000; n.mesh.visible = false; state.player.money += 1200; showToast("💥 +$1.200"); }
         NetSync.updateEntityDamage("npcs", n.id, n.hp, n.dead);
       }
@@ -343,7 +372,7 @@ const Game = {
 
     World3D.bulls.forEach(b => {
       if (!b.dead && Math.hypot(b.mesh.position.x - state.player.x, b.mesh.position.z - state.player.z) <= range) {
-        b.hp -= dmg; state.bullsAngryUntil = serverNow() + 15000;
+        b.hp -= dmg; state.bullsAngryUntil = serverNow() + 15000; SoundFX.moo(1);
         if (b.hp <= 0) { b.dead = true; b.respawnAt = serverNow() + 15000; b.mesh.visible = false; state.player.money += 3000; showToast("🐂 Toro derrotado (+$3.000)"); }
         NetSync.updateEntityDamage("bulls", b.id, b.hp, b.dead);
       }
@@ -439,11 +468,12 @@ const Game = {
     if (state.inVehicle) {
       const car = state.inVehicle;
       if (car.mesh && !car.owned) {
-        car.mesh.position.set(-140, 0, car.dir === 1 ? 3.8 : -3.8);
+        // Reemplaza el carro en la calle para que no falte tráfico
+        car.mesh.position.set(car.dir === 1 ? -148 : 148, 0, car.dir === 1 ? 3.8 : -3.8);
         car.parked = false;
         car.driver = null;
       }
-      if (car.id && !car.owned) NetSync.updateDrivenCar(car.id, -140, car.dir === 1 ? 3.8 : -3.8, 0, false, true);
+      if (car.id && !car.owned) NetSync.updateDrivenCar(car.id, car.dir === 1 ? -148 : 148, car.dir === 1 ? 3.8 : -3.8, 0, false, true);
       state.inVehicle = null;
     }
     if (state.myCarMesh) {
@@ -454,7 +484,7 @@ const Game = {
     document.getElementById("btn-spawn-car").classList.add("hidden");
     document.getElementById("btn-exit-car").classList.add("hidden");
     document.getElementById("btn-store-car").classList.add("hidden");
-    SoundFX.coin(); showToast("💸 Carro vendido y entregado (+$22.000)");
+    SoundFX.coin(); showToast("💸 Carro vendido y reemplazado en tráfico (+$22.000)");
     this.saveProfile(); this.updateHUD(); this.closeModal();
   },
   exitVehicle() {
@@ -524,19 +554,26 @@ const Game = {
     this.runTimedAction("farm", "🐄 Ordeñando vaca", 3000, () => {
       if (cowRef) cowRef.busy = false;
       state.player.bag.leche = (state.player.bag.leche || 0) + 1;
-      SoundFX.coin(); showToast("🥛 +1 Leche fresca");
+      SoundFX.coin(); SoundFX.moo(0.8); showToast("🥛 +1 Leche fresca");
       this.saveProfile(); this.updateHUD();
     });
   },
   async interact() {
     const t = state.nearbyTarget;
     if (!t || state.busyAction) return;
-    if (t.type === "event_crate" && state.worldEvent) {
+    if (t.type === "hide_spot") {
+      const spot = t.spotRef;
+      state.hidingSpotsUsed[spot.id] = state.lastPeriodKey;
+      spot.mesh.visible = false;
+      state.player.hiddenUntil = serverNow() + 65000;
+      NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
+      showToast("⚫ ¡Te escondiste! Nadie te ve mientras estés oculto.");
+    } else if (t.type === "event_crate" && state.worldEvent) {
       const reward = state.worldEvent.reward || 35000;
       const ok = await NetSync.claimWorldEventOnce();
       if (!ok) return showToast("Otro jugador ya reclamó el botín.");
       state.worldEvent = null; World3D.clearEventCrate();
-      state.player.money += reward; state.player.wantedUntil = serverNow() + 30000;
+      state.player.money += reward; this.setWanted();
       SoundFX.coin(); showToast(`💰 ¡Reclamaste ${fmtCOP(reward)}!`);
       this.saveProfile(); this.updateHUD();
     } else if (t.type === "dog") {
@@ -589,6 +626,7 @@ const Game = {
       `);
     } else if (t.type === "hardware") {
       this.openModal(t.label, `
+        <div class="action-item"><div><strong>🔊 Parlante ($18.000)</strong><small>Música en el hombro sincronizada</small></div><button class="action-btn" onclick="Game.buyItem('parlante',18000,'Parlante')">Comprar</button></div>
         <div class="action-item"><div><strong>🪣 Balde ($5.000)</strong><small>Ordeñar vacas</small></div><button class="action-btn" onclick="Game.buyItem('balde',5000,'Balde')">Comprar</button></div>
         <div class="action-item"><div><strong>🪢 Cuerda ($3.500)</strong><small>Llevar vacas contigo</small></div><button class="action-btn" onclick="Game.buyItem('cuerda',3500,'Cuerda')">Comprar</button></div>
         <div class="action-item"><div><strong>🔦 Linterna ($4.000)</strong><small>Alumbrar de noche (Bolsa)</small></div><button class="action-btn" onclick="Game.buyItem('linterna',4000,'Linterna')">Comprar</button></div>
@@ -642,7 +680,7 @@ const Game = {
         title: "🧰 Forzando Cerradura", subtitle: "Detén en verde.", btnLabel: "🔓 ¡Forzar!",
         greenStart: 38, greenEnd: 62, speed: 2.6,
         onWin: () => { enter(); showToast("🚗 Carro robado en tiempo real"); },
-        onLose: () => { state.player.wantedUntil = serverNow() + 35000; SoundFX.alert(); showToast("🚨 ¡Alarma!"); }
+        onLose: () => { this.setWanted(); SoundFX.alert(); showToast("🚨 ¡Alarma!"); }
       });
     } else if (t.type === "flag") { NetSync.setFlag(state.player.faction); SoundFX.coin(); showToast("🚩 ¡Bandera reclamada!"); }
   },
@@ -694,7 +732,8 @@ const Game = {
       if (dist < 6) { showToast(`✅ Llegaste a ${state.gpsTarget.label}`); state.gpsTarget = null; }
     } else gEl.classList.add("hidden");
     const hour = Math.floor(state.dayTime * 24), min = Math.floor((state.dayTime * 24 - hour) * 60);
-    document.getElementById("hud-time").textContent = `${hour >= 6 && hour < 19 ? "☀️" : "🌙"} ${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+    const icon = state.isRaining ? "🌧️" : (hour >= 6 && hour < 19 ? "☀️" : "🌙");
+    document.getElementById("hud-time").textContent = `${icon} ${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
   }
 };
 
@@ -728,6 +767,7 @@ function updateLabels() {
     if (sp) html += `<div class="chat-bubble" style="left:${sp.x}px;top:${sp.y}px">${myB.text.replace(/</g, "&lt;")}</div>`;
   }
   World3D.places.forEach(p => {
+    if (p.spotRef && !p.spotRef.mesh.visible) return;
     const px = p.cowRef ? p.cowRef.mesh.position.x : p.dogRef ? p.dogRef.mesh.position.x : p.x;
     const pz = p.cowRef ? p.cowRef.mesh.position.z : p.dogRef ? p.dogRef.mesh.position.z : p.z;
     if (p.dogRef && p.dogRef.tamed) return;
@@ -756,6 +796,7 @@ function updateLabels() {
     }
   });
   Object.entries(state.otherPlayers).forEach(([id, op]) => {
+    if (op.hid) return;
     const m = World3D.otherMeshes[id];
     const ox = m ? m.position.x : op.x, oz = m ? m.position.z : op.z;
     const p = proj(ox, 3.4, oz);
@@ -780,18 +821,69 @@ function animate(now) {
   if (!World3D.renderer || !target) return;
 
   const sNow = serverNow();
+  const totalGameHours = (sNow / 1000) * 0.0018 * 24;
+  state.dayIndex = Math.floor(totalGameHours / 24);
+  state.dayTime = (totalGameHours % 24) / 24;
+  const isDay = state.dayTime >= 0.25 && state.dayTime < 0.78;
+  const periodKey = `${state.dayIndex}_${isDay ? "D" : "N"}`;
 
-  // Ciclo día / noche
-  state.dayTime = ((sNow / 1000) * 0.0018) % 1;
+  // Reiniciar escondites del bosque 1 vez por día y 1 vez por noche
+  if (periodKey !== state.lastPeriodKey) {
+    state.lastPeriodKey = periodKey;
+    state.hidingSpotsUsed = {};
+    World3D.hidingSpots.forEach(s => { s.mesh.visible = true; });
+  }
+
+  // Lluvia día de por medio: una vez de día y a los dos días de noche
+  const rainDay = state.dayIndex % 2 === 0;
+  const rainAtDay = ((state.dayIndex / 2) % 2) === 0;
+  state.isRaining = rainDay && (rainAtDay ? isDay : !isDay);
+  if (World3D.rainSystem) {
+    World3D.rainSystem.visible = state.isRaining;
+    if (state.isRaining) {
+      const pos = World3D.rainSystem.geometry.attributes.position.array;
+      for (let i = 0; i < pos.length; i += 3) {
+        pos[i + 1] -= 28 * dt;
+        if (pos[i + 1] < 0) pos[i + 1] = 28;
+      }
+      World3D.rainSystem.geometry.attributes.position.needsUpdate = true;
+      World3D.rainSystem.position.set(state.player.x, 0, state.player.z);
+    }
+  }
+
+  // Ciclo día / noche + oscurecer si llueve
   const nightAmt = Math.max(0, Math.min(1, Math.sin((state.dayTime - 0.72) * Math.PI * 2) * 0.5 + 0.5));
-  World3D.scene.background.copy(new THREE.Color(0x87ceeb)).lerp(new THREE.Color(0x1e293b), nightAmt * 0.72);
+  World3D.scene.background.copy(new THREE.Color(state.isRaining ? 0x64748b : 0x87ceeb)).lerp(new THREE.Color(0x1e293b), nightAmt * 0.72);
   World3D.scene.fog.color.copy(World3D.scene.background);
-  World3D.hemiLight.intensity = 0.75 - nightAmt * 0.25;
-  World3D.sunLight.intensity = 1.05 - nightAmt * 0.45;
+  World3D.hemiLight.intensity = 0.75 - nightAmt * 0.25 - (state.isRaining ? 0.12 : 0);
+  World3D.sunLight.intensity = 1.05 - nightAmt * 0.45 - (state.isRaining ? 0.28 : 0);
   World3D.streetLights.forEach(sl => { sl.bulbMat.color.setHex(nightAmt > 0.4 ? 0xfef08a : 0x64748b); sl.haloMat.opacity = nightAmt * 0.25; });
   World3D.windowLights.forEach(wm => wm.color.setHex(nightAmt > 0.4 ? 0xfde047 : 0x334155));
 
-  // Semáforos sincronizados usando materiales compartidos (rápido y ligero)
+  // Audio de radio/parlante espacial (propio o de jugadores cercanos)
+  if (state.radioOn && (state.player.bag.parlante || 0) > 0) {
+    SoundFX.tickRadio(state.radioStation, 0.8);
+  } else {
+    let bestVol = 0, bestSt = 0;
+    Object.values(state.otherPlayers).forEach(op => {
+      if (!op.spk) return;
+      const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
+      const v = SoundFX.volForDist(d, 38);
+      if (v > bestVol) { bestVol = v; bestSt = op.rst || 0; }
+    });
+    if (bestVol > 0.03) SoundFX.tickRadio(bestSt, bestVol);
+  }
+
+  // Pitos y mugidos ambientales por distancia
+  if (now - Game.lastAmbientSfx > 9500) {
+    Game.lastAmbientSfx = now;
+    const nearCar = World3D.traffic.find(c => Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 35);
+    if (nearCar && Math.random() < 0.5) SoundFX.honk(SoundFX.volForDist(Math.hypot(nearCar.mesh.position.x - state.player.x, nearCar.mesh.position.z - state.player.z), 40));
+    const nearCow = World3D.cows.find(c => Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 30);
+    if (nearCow && Math.random() < 0.4) SoundFX.moo(SoundFX.volForDist(Math.hypot(nearCow.mesh.position.x - state.player.x, nearCow.mesh.position.z - state.player.z), 35));
+  }
+
+  // Semáforos compartidos
   state.trafficPhase = Math.floor(sNow / 8000) % 2;
   const horizRed = state.trafficPhase === 1;
   if (World3D.trafficMats.red && World3D.trafficMats.green) {
@@ -809,7 +901,7 @@ function animate(now) {
     }
   }
 
-  // Movimiento del jugador CON DESLIZAMIENTO EN PAREDES (Wall Sliding)
+  // Movimiento del jugador con deslizamiento en paredes (Wall Sliding)
   const inputMag = Math.hypot(joy.x, joy.y);
   let moveSpeed = 0;
   const canSprint = state.sprinting && state.player.energy > 10 && !state.inVehicle;
@@ -823,7 +915,6 @@ function animate(now) {
     const nx = state.player.x + (dirX / len) * moveSpeed * dt;
     const nz = state.player.z + (dirZ / len) * moveSpeed * dt;
 
-    // Prueba X y Z por separado para deslizarse suavemente por las paredes
     if (World3D.canMoveTo(nx, state.player.z)) state.player.x = nx;
     if (World3D.canMoveTo(state.player.x, nz)) state.player.z = nz;
     state.player.rotY = Math.atan2(dirX, dirZ);
@@ -834,7 +925,7 @@ function animate(now) {
     state.player.energy = Math.min(100, state.player.energy + 2.0 * dt);
   }
 
-  // Supervivencia más relajada (20-25 min reales por barra)
+  // Supervivencia ajustada
   state.player.hunger = Math.max(0, state.player.hunger - 0.06 * dt);
   state.player.thirst = Math.max(0, state.player.thirst - 0.08 * dt);
   if (state.player.hunger <= 0 || state.player.thirst <= 0) {
@@ -842,12 +933,26 @@ function animate(now) {
     if (state.player.hp <= 0) Game.triggerDeath("hospital");
   }
 
+  // Estado de oculto (semitransparente) y parlante en el hombro
+  const isHidden = sNow < (state.player.hiddenUntil || 0);
+  const carryingSpeaker = state.radioOn && (state.player.bag.parlante || 0) > 0;
+  if (World3D.speakerMesh) World3D.speakerMesh.visible = carryingSpeaker;
+  World3D.setHumanoidOpacity(World3D.playerMesh, isHidden ? 0.35 : 1.0);
+
   target.position.set(state.player.x, 0, state.player.z);
   target.rotation.y = state.inVehicle ? state.player.rotY - Math.PI / 2 : state.player.rotY;
   World3D.playerMesh.visible = !state.inVehicle;
   if (!state.inVehicle) {
     const mode = state.busyAction === "farm" ? "farm" : state.busyAction === "work" ? "work" : null;
-    World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode);
+    World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode, carryingSpeaker);
+  }
+
+  // Límite de 1.5 horas DEL JUEGO para persecución policial
+  if (sNow < (state.player.wantedUntil || 0)) {
+    if (totalGameHours - (state.wantedStartGameTime || totalGameHours) >= GAME_CONFIG.policeGiveUpGameHours) {
+      state.player.wantedUntil = 0;
+      showToast("😮‍💨 La policía dejó de buscarte tras 1.5h del juego");
+    }
   }
 
   // Perro mascota
@@ -891,7 +996,8 @@ function animate(now) {
 
   const lerpF = Math.min(1, dt * 10);
   const re = state.remoteEntities;
-  const isWanted = sNow < (state.player.wantedUntil || 0);
+  const playerCity = state.player.x < 0 ? "pueblo" : "orden";
+  const isWanted = sNow < (state.player.wantedUntil || 0) && !isHidden;
 
   if (state.isHost) {
     World3D.policeBots.forEach(pb => {
@@ -907,58 +1013,35 @@ function animate(now) {
       if (b.dead && sNow >= b.respawnAt) { b.dead = false; b.hp = 90; b.mesh.position.set(b.homeX, 0, b.homeZ); b.mesh.visible = true; }
     });
 
-    // TRÁFICO EN FILA + TAXIS LLEVANDO BOTS
+    // TRÁFICO ESPACIADO + DESBLOQUEO SI SE JUNTAN 4+ EN SEMÁFORO
     World3D.traffic.forEach(c => {
       if (c.parked || c.driver) return;
+      if (c.isTaxi && c.taxiStopTimer > 0) { c.taxiStopTimer -= dt; return; }
 
-      // Si es taxi y está haciendo parada para recoger/dejar bot
-      if (c.isTaxi && c.taxiStopTimer > 0) {
-        c.taxiStopTimer -= dt;
-        if (c.taxiStopTimer <= 0 && c.passengerBot) {
-          // Bajar al bot después de un trayecto corto si ya avanzó
-        }
-        return;
-      }
-
-      // Freno en semáforos de la avenida principal (z = 0)
-      const stopAtLight = horizRed && World3D.trafficLights.some(tl => {
+      const queuedCount = World3D.traffic.filter(o => !o.parked && o.dir === c.dir && Math.abs(o.mesh.position.x - c.mesh.position.x) < 42).length;
+      const stopAtLight = horizRed && queuedCount < 4 && World3D.trafficLights.some(tl => {
         if (Math.abs(tl.z - (c.laneZ || 0)) > 6) return false;
         const dist = (tl.x - c.mesh.position.x) * c.dir;
         return dist > 3 && dist < 11;
       });
       if (stopAtLight) return;
 
-      // Freno para NO encimarse con otro carro en el mismo carril
       const blockedAhead = World3D.traffic.some(other => {
         if (other === c || other.parked) return false;
         if (Math.abs(other.mesh.position.z - c.mesh.position.z) > 2.2) return false;
         const dist = (other.mesh.position.x - c.mesh.position.x) * c.dir;
-        return dist > 0 && dist < 8.5;
+        return dist > 0 && dist < 16;
       });
       if (blockedAhead) return;
 
-      // Lógica de TAXI: recoger bot libre cercano y soltarlo al cruzar el mapa
       if (c.isTaxi) {
         if (!c.passengerBot) {
-          const nearbyBot = World3D.npcs.find(n =>
-            !n.dead && !n.inTaxi &&
-            Math.hypot(n.mesh.position.x - c.mesh.position.x, n.mesh.position.z - c.mesh.position.z) < 7.5
-          );
-          if (nearbyBot) {
-            c.passengerBot = nearbyBot;
-            nearbyBot.inTaxi = true;
-            nearbyBot.mesh.visible = false;
-            c.taxiStopTimer = 1.6;
-            return;
-          }
+          const nearbyBot = World3D.npcs.find(n => !n.dead && !n.inTaxi && Math.hypot(n.mesh.position.x - c.mesh.position.x, n.mesh.position.z - c.mesh.position.z) < 7.5);
+          if (nearbyBot) { c.passengerBot = nearbyBot; nearbyBot.inTaxi = true; nearbyBot.mesh.visible = false; c.taxiStopTimer = 1.6; return; }
         } else if (Math.abs(c.mesh.position.x) > 135) {
-          const bot = c.passengerBot;
-          bot.inTaxi = false;
+          const bot = c.passengerBot; bot.inTaxi = false;
           bot.mesh.position.set(c.mesh.position.x, 0, c.mesh.position.z + (c.dir === 1 ? 3.5 : -3.5));
-          bot.mesh.visible = true;
-          c.passengerBot = null;
-          c.taxiStopTimer = 1.5;
-          return;
+          bot.mesh.visible = true; c.passengerBot = null; c.taxiStopTimer = 1.5; return;
         }
       }
 
@@ -967,34 +1050,33 @@ function animate(now) {
       if (c.mesh.position.x < -152) c.mesh.position.x = 152;
     });
 
-    // PATRULLAS: PERSEGUIR Y BAJAR POLICÍA A PIE
+    // PATRULLAS: SOLO INTERVIENEN EN SU PROPIA CIUDAD Y PERSIGUEN HASTA EL FIN DEL MUNDO
+    const wantedTargets = [];
+    if (isWanted) wantedTargets.push({ x: state.player.x, z: state.player.z, city: playerCity });
+    Object.values(state.otherPlayers).forEach(op => {
+      if (op.wnt && !op.hid) wantedTargets.push({ x: op.x, z: op.z, city: op.x < 0 ? "pueblo" : "orden" });
+    });
+
     World3D.policeCars.forEach((pc, idx) => {
       if (pc.dead) return;
-      const dx = state.player.x - pc.mesh.position.x;
-      const dz = state.player.z - pc.mesh.position.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (isWanted && dist < 65) {
+      const cityTargets = wantedTargets.filter(wt => wt.city === pc.city);
+      if (cityTargets.length > 0) {
+        const t = cityTargets[idx % cityTargets.length];
+        const dx = t.x - pc.mesh.position.x, dz = t.z - pc.mesh.position.z;
+        const dist = Math.hypot(dx, dz);
         if (dist > 10.5) {
           const stepX = pc.mesh.position.x + (dx / dist) * 10.5 * dt;
           const stepZ = pc.mesh.position.z + (dz / dist) * 10.5 * dt;
-          if (World3D.canMoveTo(stepX, pc.mesh.position.z, 1.4)) pc.mesh.position.x = stepX;
-          if (World3D.canMoveTo(pc.mesh.position.x, stepZ, 1.4)) pc.mesh.position.z = stepZ;
+          if ((pc.city === "pueblo" ? stepX < -13 : stepX > 13)) pc.mesh.position.x = stepX;
+          pc.mesh.position.z = stepZ;
           pc.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
         } else if (!pc.officerOut) {
-          // Al estar cerca, frena y despliega un policía a pie
           pc.officerOut = true;
           const pbot = World3D.policeBots[idx];
-          if (pbot) {
-            pbot.dead = false;
-            pbot.hp = 220;
-            pbot.mesh.visible = true;
-            pbot.mesh.position.set(pc.mesh.position.x + 2.4, 0, pc.mesh.position.z + 2.0);
-          }
-          showToast("🚓 ¡Un policía se bajó de la patrulla!");
+          if (pbot) { pbot.dead = false; pbot.hp = 220; pbot.mesh.visible = true; pbot.mesh.position.set(pc.mesh.position.x + 2.4, 0, pc.mesh.position.z + 2.0); }
         }
       } else {
-        if (!isWanted) pc.officerOut = false;
+        pc.officerOut = false;
         pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * 0.8 * dt;
         pc.mesh.position.x += pc.dir * 6 * dt;
         if (pc.mesh.position.x <= pc.minX) { pc.mesh.position.x = pc.minX; pc.dir = 1; }
@@ -1003,7 +1085,6 @@ function animate(now) {
       }
     });
 
-    // Peatones (NPCs)
     World3D.npcs.forEach(n => {
       if (n.dead || n.inTaxi) return;
       n.mesh.position.x += n.dir * 1.6 * dt;
@@ -1012,7 +1093,6 @@ function animate(now) {
       World3D.animateHumanoid(n.mesh, 3.2, dt);
     });
 
-    // Vacas (quietas si están atadas o siendo ordeñadas)
     World3D.cows.forEach(c => {
       if (c.tied || c.busy) return;
       c.mesh.position.x += c.dir * 0.7 * dt;
@@ -1020,11 +1100,9 @@ function animate(now) {
       c.mesh.rotation.y = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     });
 
-    // Toros
     World3D.bulls.forEach(b => {
-      if (b.dead) return;
-      const dx = state.player.x - b.mesh.position.x;
-      const dz = state.player.z - b.mesh.position.z;
+      if (b.dead || isHidden) return;
+      const dx = state.player.x - b.mesh.position.x, dz = state.player.z - b.mesh.position.z;
       const d = Math.hypot(dx, dz);
       if (sNow < state.bullsAngryUntil && d < 22) {
         b.mesh.position.x += (dx / d) * 6.0 * dt;
@@ -1033,7 +1111,6 @@ function animate(now) {
       }
     });
 
-    // Perros callejeros
     World3D.streetDogs.forEach(d => {
       if (d.tamed) return;
       d.mesh.position.x += d.dir * 1.2 * dt;
@@ -1041,99 +1118,62 @@ function animate(now) {
       d.mesh.rotation.y = d.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     });
 
-    if (now - Game.lastHostPush > GAME_CONFIG.netHostMs) {
-      Game.lastHostPush = now;
-      NetSync.pushEntities();
-    }
-
-    if (now - Game.lastEventCheck > 180000) {
-      Game.lastEventCheck = now;
-      if (!state.worldEvent) NetSync.spawnWorldEvent();
-    }
+    if (now - Game.lastHostPush > GAME_CONFIG.netHostMs) { Game.lastHostPush = now; NetSync.pushEntities(); }
+    if (now - Game.lastEventCheck > 180000) { Game.lastEventCheck = now; if (!state.worldEvent) NetSync.spawnWorldEvent(); }
   } else {
     World3D.traffic.forEach(c => {
       if (state.inVehicle?.id === c.id) return;
-      const d = re.cars?.[c.id];
-      if (!d) return;
+      const d = re.cars?.[c.id]; if (!d) return;
       c.parked = !!d.p; c.driver = d.drv || null;
-      c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF;
-      c.mesh.position.z += (d.z - c.mesh.position.z) * lerpF;
-      c.mesh.rotation.y = d.r || 0;
+      c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF; c.mesh.position.z += (d.z - c.mesh.position.z) * lerpF; c.mesh.rotation.y = d.r || 0;
     });
     World3D.policeCars.forEach(pc => {
-      const d = re.policeCars?.[pc.id];
-      if (!d) return;
+      const d = re.policeCars?.[pc.id]; if (!d) return;
       pc.dead = !!d.d; pc.hp = d.h ?? pc.hp; pc.mesh.visible = !pc.dead;
-      pc.mesh.position.x += (d.x - pc.mesh.position.x) * lerpF;
-      pc.mesh.position.z += (d.z - pc.mesh.position.z) * lerpF;
-      pc.mesh.rotation.y = d.r || 0;
+      pc.mesh.position.x += (d.x - pc.mesh.position.x) * lerpF; pc.mesh.position.z += (d.z - pc.mesh.position.z) * lerpF; pc.mesh.rotation.y = d.r || 0;
     });
     World3D.policeBots.forEach(pb => {
-      const d = re.policeBots?.[pb.id];
-      if (!d) return;
+      const d = re.policeBots?.[pb.id]; if (!d) return;
       pb.dead = !!d.d; pb.hp = d.h ?? pb.hp; pb.mesh.visible = !pb.dead;
       if (d.x !== undefined && d.z !== undefined) {
         const moveD = Math.hypot(d.x - pb.mesh.position.x, d.z - pb.mesh.position.z);
-        pb.mesh.position.x += (d.x - pb.mesh.position.x) * lerpF;
-        pb.mesh.position.z += (d.z - pb.mesh.position.z) * lerpF;
-        pb.mesh.rotation.y = d.r || 0;
+        pb.mesh.position.x += (d.x - pb.mesh.position.x) * lerpF; pb.mesh.position.z += (d.z - pb.mesh.position.z) * lerpF; pb.mesh.rotation.y = d.r || 0;
         World3D.animateHumanoid(pb.mesh, moveD > 0.05 ? 6.5 : 0, dt);
       }
     });
     World3D.npcs.forEach(n => {
-      const d = re.npcs?.[n.id];
-      if (!d) return;
+      const d = re.npcs?.[n.id]; if (!d) return;
       n.dead = !!d.d; n.hp = d.h ?? n.hp; n.mesh.visible = !n.dead;
-      if (d.x !== undefined && d.z !== undefined) {
-        n.mesh.position.x += (d.x - n.mesh.position.x) * lerpF;
-        n.mesh.position.z += (d.z - n.mesh.position.z) * lerpF;
-        n.mesh.rotation.y = d.r || 0;
-        World3D.animateHumanoid(n.mesh, 3.2, dt);
-      }
+      if (d.x !== undefined && d.z !== undefined) { n.mesh.position.x += (d.x - n.mesh.position.x) * lerpF; n.mesh.position.z += (d.z - n.mesh.position.z) * lerpF; n.mesh.rotation.y = d.r || 0; World3D.animateHumanoid(n.mesh, 3.2, dt); }
     });
     World3D.cows.forEach(c => {
       if (c.tied || c.busy) return;
-      const d = re.cows?.[c.id];
-      if (!d) return;
-      c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF;
-      c.mesh.position.z += (d.z - c.mesh.position.z) * lerpF;
-      c.mesh.rotation.y = d.r || 0;
+      const d = re.cows?.[c.id]; if (!d) return;
+      c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF; c.mesh.position.z += (d.z - c.mesh.position.z) * lerpF; c.mesh.rotation.y = d.r || 0;
     });
     World3D.bulls.forEach(b => {
-      const d = re.bulls?.[b.id];
-      if (!d) return;
+      const d = re.bulls?.[b.id]; if (!d) return;
       b.dead = !!d.d; b.hp = d.h ?? b.hp; b.mesh.visible = !b.dead;
-      if (d.x !== undefined && d.z !== undefined) {
-        b.mesh.position.x += (d.x - b.mesh.position.x) * lerpF;
-        b.mesh.position.z += (d.z - b.mesh.position.z) * lerpF;
-        b.mesh.rotation.y = d.r || 0;
-      }
+      if (d.x !== undefined && d.z !== undefined) { b.mesh.position.x += (d.x - b.mesh.position.x) * lerpF; b.mesh.position.z += (d.z - b.mesh.position.z) * lerpF; b.mesh.rotation.y = d.r || 0; }
     });
     World3D.streetDogs.forEach(dg => {
-      const d = re.dogs?.[dg.id];
-      if (!d) return;
-      dg.tamed = !!d.t;
-      dg.mesh.visible = !dg.tamed;
-      if (!dg.tamed && d.x !== undefined && d.z !== undefined) {
-        dg.mesh.position.x += (d.x - dg.mesh.position.x) * lerpF;
-        dg.mesh.position.z += (d.z - dg.mesh.position.z) * lerpF;
-        dg.mesh.rotation.y = d.r || 0;
-      }
+      const d = re.dogs?.[dg.id]; if (!d) return;
+      dg.tamed = !!d.t; dg.mesh.visible = !dg.tamed;
+      if (!dg.tamed && d.x !== undefined && d.z !== undefined) { dg.mesh.position.x += (d.x - dg.mesh.position.x) * lerpF; dg.mesh.position.z += (d.z - dg.mesh.position.z) * lerpF; dg.mesh.rotation.y = d.r || 0; }
     });
   }
 
-  // Persecución de policía a pie
+  // Persecución policial a pie: misma ciudad + sin límite de distancia mientras estés buscado y NO oculto
   World3D.policeBots.forEach(pb => {
-    if (pb.dead) return;
-    const dx = state.player.x - pb.mesh.position.x;
-    const dz = state.player.z - pb.mesh.position.z;
-    const dist = Math.hypot(dx, dz);
-    if (isWanted && dist < 35) {
+    if (pb.dead || pb.city !== playerCity) return;
+    if (isWanted) {
+      const dx = state.player.x - pb.mesh.position.x, dz = state.player.z - pb.mesh.position.z;
+      const dist = Math.hypot(dx, dz);
       if (state.isHost && dist > 2.2) {
         const px = pb.mesh.position.x + (dx / dist) * 6.8 * dt;
         const pz = pb.mesh.position.z + (dz / dist) * 6.8 * dt;
-        if (World3D.canMoveTo(px, pb.mesh.position.z)) pb.mesh.position.x = px;
-        if (World3D.canMoveTo(pb.mesh.position.x, pz)) pb.mesh.position.z = pz;
+        if ((pb.city === "pueblo" ? px < -13 : px > 13)) pb.mesh.position.x = px;
+        pb.mesh.position.z = pz;
         pb.mesh.rotation.y = Math.atan2(dx, dz);
         World3D.animateHumanoid(pb.mesh, 7.5, dt);
       }
@@ -1147,19 +1187,13 @@ function animate(now) {
     }
   });
 
-  // Ejército del puente
+  // Ejército del puente (no te ven si estás oculto)
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   World3D.armyBots.forEach(a => {
-    const dx = state.player.x - a.mesh.position.x;
-    const dz = state.player.z - a.mesh.position.z;
+    const dx = state.player.x - a.mesh.position.x, dz = state.player.z - a.mesh.position.z;
     const d = Math.hypot(dx, dz);
-    if (a.faction !== state.player.faction && d < 18) {
-      if (d > 2.5) {
-        a.mesh.position.x += (dx / d) * 5.2 * dt;
-        a.mesh.position.z += (dz / d) * 5.2 * dt;
-        a.mesh.rotation.y = Math.atan2(dx, dz);
-        World3D.animateHumanoid(a.mesh, 6.0, dt);
-      }
+    if (!isHidden && a.faction !== state.player.faction && d < 18) {
+      if (d > 2.5) { a.mesh.position.x += (dx / d) * 5.2 * dt; a.mesh.position.z += (dz / d) * 5.2 * dt; a.mesh.rotation.y = Math.atan2(dx, dz); World3D.animateHumanoid(a.mesh, 6.0, dt); }
       if (d < 4.5 && state.armyHitCd <= 0) {
         state.armyHitCd = 1.3; state.player.hp = Math.max(0, state.player.hp - 12);
         SoundFX.hit(); showToast(`⚔️ ¡Ejército de ${a.faction === "pueblo" ? "Pueblo" : "Orden"} te atacó!`);
@@ -1172,19 +1206,18 @@ function animate(now) {
     }
   });
 
-  // Cámara
   const camDist = state.camMode === 1 ? 26 : state.camMode === 2 ? 7 : 13;
   const camH = state.camMode === 1 ? 28 : state.camMode === 2 ? 4.5 : 7.5;
   World3D.camera.position.set(state.player.x + Math.sin(World3D.camYawOffset) * camDist, camH, state.player.z + Math.cos(World3D.camYawOffset) * camDist);
   World3D.camera.lookAt(state.player.x, 1.8, state.player.z);
 
-  // Interacción cercana
   let found = null;
   if (state.worldEvent && Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z) < 6) {
     found = { type: "event_crate", label: "Abrir Camión Blindado ($35k)" };
   }
   if (!found) {
     for (const p of World3D.places) {
+      if (p.spotRef && !p.spotRef.mesh.visible) continue;
       if (p.dogRef && p.dogRef.tamed) continue;
       const px = p.cowRef ? p.cowRef.mesh.position.x : p.dogRef ? p.dogRef.mesh.position.x : p.x;
       const pz = p.cowRef ? p.cowRef.mesh.position.z : p.dogRef ? p.dogRef.mesh.position.z : p.z;
