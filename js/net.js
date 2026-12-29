@@ -1,4 +1,4 @@
-/* SINCRONIZACIÓN FIREBASE: MURO CON EXPIRACIÓN, CHAT FLOTANTE Y BOTÍN ÚNICO */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES EN TIEMPO REAL Y BAJO PING */
 const NetSync = {
   db: null, enabled: false,
 
@@ -7,6 +7,9 @@ const NetSync = {
       firebase.initializeApp(FIREBASE_CONFIG);
       this.db = firebase.database();
       this.enabled = true;
+      this.listenServerTime();
+      this.listenHost();
+      this.listenEntities();
       this.listenPosts();
       this.listenPlayers();
       this.listenUsers();
@@ -20,6 +23,99 @@ const NetSync = {
     }
   },
 
+  listenServerTime() {
+    this.db.ref(".info/serverTimeOffset").on("value", snap => {
+      state.serverTimeOffset = snap.val() || 0;
+    });
+  },
+
+  // Host automático: el primero conectado mueve patrullas, vacas y carros NPC
+  listenHost() {
+    const hostRef = this.db.ref("world/host");
+    hostRef.on("value", snap => {
+      const val = snap.val();
+      state.hostId = val || null;
+      if (!val && state.started && state.playerId) {
+        hostRef.transaction(cur => cur || state.playerId).then(res => {
+          if (res.committed && res.snapshot.val() === state.playerId) {
+            state.isHost = true;
+            hostRef.onDisconnect().remove();
+          }
+        });
+      } else {
+        state.isHost = (val === state.playerId);
+        if (state.isHost) hostRef.onDisconnect().remove();
+      }
+    });
+  },
+
+  ensureHostClaim() {
+    if (!this.enabled || !state.playerId) return;
+    if (!state.hostId) {
+      const hostRef = this.db.ref("world/host");
+      hostRef.transaction(cur => cur || state.playerId).then(res => {
+        if (res.committed && res.snapshot.val() === state.playerId) {
+          state.isHost = true;
+          hostRef.onDisconnect().remove();
+        }
+      });
+    }
+  },
+
+  pushEntities() {
+    if (!this.enabled || !state.isHost || !window.World3D) return;
+    const payload = {
+      cars: {},
+      policeCars: {},
+      policeBots: {},
+      cows: {},
+      bulls: {},
+      dogs: {},
+      ts: serverNow()
+    };
+    World3D.traffic.forEach(c => {
+      if (!c.id || c.driver) return; // Si un jugador lo maneja, él mismo sincroniza su posición
+      payload.cars[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), p: c.parked ? 1 : 0 };
+    });
+    World3D.policeCars.forEach(pc => {
+      payload.policeCars[pc.id] = { x: r1(pc.mesh.position.x), z: r1(pc.mesh.position.z), r: r1(pc.mesh.rotation.y), d: pc.dead ? 1 : 0, h: pc.hp };
+    });
+    World3D.policeBots.forEach(pb => {
+      payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), d: pb.dead ? 1 : 0, h: pb.hp };
+    });
+    World3D.cows.forEach(c => {
+      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y) };
+    });
+    World3D.bulls.forEach(b => {
+      payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
+    });
+    World3D.streetDogs.forEach(d => {
+      if (d.tamed) return;
+      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y) };
+    });
+    this.db.ref("world/entities").set(payload);
+  },
+
+  listenEntities() {
+    this.db.ref("world/entities").on("value", snap => {
+      const data = snap.val();
+      if (!data) return;
+      state.remoteEntities = data;
+    });
+  },
+
+  updateDrivenCar(carId, x, z, rotY, parked = false) {
+    if (!this.enabled || !carId) return;
+    this.db.ref("world/entities/cars/" + carId).update({
+      x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId
+    });
+  },
+
+  updateEntityDamage(group, id, hp, dead) {
+    if (!this.enabled || !id) return;
+    this.db.ref(`world/entities/${group}/${id}`).update({ h: hp, d: dead ? 1 : 0 });
+  },
+
   listenUsers() {
     this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
   },
@@ -28,7 +124,7 @@ const NetSync = {
     this.db.ref("posts").limitToLast(40).on("value", snap => {
       const data = snap.val();
       if (!data) { state.socialPosts = []; return; }
-      const now = Date.now();
+      const now = serverNow();
       const valid = [];
       Object.entries(data).forEach(([id, val]) => {
         const isAuto = val.type === "alert" || val.author === "Sistema";
@@ -46,7 +142,7 @@ const NetSync = {
 
   publishPost(post) {
     if (!this.enabled) return;
-    this.db.ref("posts").push({ ...post, ts: Date.now() });
+    this.db.ref("posts").push({ ...post, ts: serverNow() });
   },
 
   deletePost(key) {
@@ -58,8 +154,7 @@ const NetSync = {
       const data = snap.val() || {};
       delete data[state.playerId];
       state.otherPlayers = data;
-      // Sincroniza burbujas de chat de otros jugadores (duran 8 segundos)
-      const now = Date.now();
+      const now = serverNow();
       Object.entries(data).forEach(([id, p]) => {
         if (p.chat && p.chatTs && now - p.chatTs < 8000) {
           state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
@@ -69,26 +164,38 @@ const NetSync = {
     });
   },
 
-  updateMyPosition(x, z, rotY) {
+  updateMyPosition(x, z, rotY, force = false) {
     if (!this.enabled || !state.started) return;
     const bubble = state.chatBubbles[state.playerId];
-    const activeChat = bubble && (Date.now() - bubble.ts < 8000) ? bubble : null;
+    const activeChat = bubble && (serverNow() - bubble.ts < 8000) ? bubble : null;
+    const chatStr = activeChat ? activeChat.text : "";
+    const carId = state.inVehicle?.id || "";
+    const rx = r1(x), rz = r1(z), rr = r1(rotY);
+
+    // Solo envía si cambió algo (ahorra ancho de banda y mejora ping)
+    const lp = state.lastSentPos;
+    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car) return;
+    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId };
+
     const ref = this.db.ref("players/" + state.playerId);
-    ref.set({
+    ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
-      isPolice: !!state.player.isPolice, power: state.player.power || 0, money: state.player.money || 0,
-      x: Number(x.toFixed(2)), z: Number(z.toFixed(2)), rotY: Number(rotY.toFixed(2)),
-      chat: activeChat ? activeChat.text : "", chatTs: activeChat ? activeChat.ts : 0,
-      ts: Date.now()
+      isPolice: !!state.player.isPolice, power: state.player.power || 0,
+      x: rx, z: rz, rotY: rr, carId,
+      chat: chatStr, chatTs: activeChat ? activeChat.ts : 0,
+      ts: serverNow()
     });
-    ref.onDisconnect().remove();
+    if (!this._discSet) {
+      this._discSet = true;
+      ref.onDisconnect().remove();
+    }
   },
 
   listenWorldEvent() {
     this.db.ref("world/event").on("value", snap => {
       const ev = snap.val();
-      if (!ev || ev.claimed || Date.now() > ev.expiresAt) {
+      if (!ev || ev.claimed || serverNow() > ev.expiresAt) {
         state.worldEvent = null;
         if (window.World3D) World3D.clearEventCrate();
         return;
@@ -98,18 +205,9 @@ const NetSync = {
     });
   },
 
-  spawnWorldEvent(ev) {
-    state.worldEvent = ev;
-    if (this.enabled) this.db.ref("world/event").set(ev);
-    if (window.World3D) World3D.spawnEventCrate(ev.x, ev.z);
-  },
-
   async claimWorldEventOnce() {
     if (!state.worldEvent) return false;
-    if (!this.enabled) {
-      state.worldEvent = null;
-      return true;
-    }
+    if (!this.enabled) { state.worldEvent = null; return true; }
     const res = await this.db.ref("world/event").transaction(cur => {
       if (!cur || cur.claimed) return;
       return { ...cur, claimed: true, claimedBy: state.player.user };
@@ -138,7 +236,7 @@ const NetSync = {
   sendCombatHit(targetUser, dmg, weapon) {
     if (!this.enabled || !targetUser) return;
     this.db.ref("combatHits").push({
-      from: state.player.user, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: Date.now()
+      from: state.player.user, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow()
     });
   },
 
@@ -146,10 +244,7 @@ const NetSync = {
     const localFlag = localStorage.getItem("db_bridge_flag");
     if (localFlag) state.bridgeFlag = localFlag;
     this.db.ref("world/bridgeFlag").on("value", snap => {
-      if (snap.val()) {
-        state.bridgeFlag = snap.val();
-        localStorage.setItem("db_bridge_flag", state.bridgeFlag);
-      }
+      if (snap.val()) { state.bridgeFlag = snap.val(); localStorage.setItem("db_bridge_flag", state.bridgeFlag); }
       if (window.World3D && World3D.updateFlagVisual) World3D.updateFlagVisual();
     });
   },
@@ -197,11 +292,10 @@ const NetSync = {
   sendPrivateMsg(peer, text) {
     if (!this.enabled || !peer || !text) return;
     this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).push({
-      from: state.player.user, name: state.player.name, text, ts: Date.now()
+      from: state.player.user, name: state.player.name, text, ts: serverNow()
     });
-    // También muestra la burbuja flotante encima del remitente
-    state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts: Date.now() };
-    this.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
+    state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts: serverNow() };
+    this.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
 
   listenTransfers() {
@@ -221,7 +315,7 @@ const NetSync = {
   },
 
   sendTransfer(toUser, amount) {
-    if (this.enabled) this.db.ref("transfers").push({ from: state.player.user, to: toUser, amount, claimed: false, ts: Date.now() });
+    if (this.enabled) this.db.ref("transfers").push({ from: state.player.user, to: toUser, amount, claimed: false, ts: serverNow() });
   },
 
   saveUserProfile(userKey, profileData) {
