@@ -1,6 +1,6 @@
-/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y SISTEMA DE AUDIO ESPACIAL */
+/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y SISTEMA DE AUDIO ESPACIAL + RADIO MP3 */
 const GAME_CONFIG = {
-  worldHalf: 200,
+  worldHalf: 200,                            // Mapa 400 x 400
   riverMinX: -12,
   riverMaxX: 12,
   bridgeMinZ: -10,
@@ -10,16 +10,16 @@ const GAME_CONFIG = {
   sprintSpeed: 15,
   carSpeed: 26,
   rodRentCost: 500,
-  netPlayerMs: 100,
-  netHostMs: 140,
-  postTtlUserMs: 2 * 24 * 60 * 60 * 1000,
-  postTtlSystemMs: 2 * 60 * 60 * 1000,
-  policeGiveUpGameHours: 1.5
+  netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
+  netHostMs: 140,                            // Host sincroniza entidades en vivo
+  postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
+  postTtlSystemMs: 2 * 60 * 60 * 1000,       // 2 horas
+  policeGiveUpGameHours: 1.5                 // Hora y media DEL JUEGO sin atraparte
 };
 
 const RADIO_STATIONS = [
-  { id: 0, name: "Reggaetón", file: "reggaeton.mp3", approxSec: 1800 },
-  { id: 1, name: "Salsa", file: "salsa.mp3", approxSec: 1800 }
+  { id: 0, name: "Reggaetón", file: "reggaeton.mp3", bpm: 96, base: [130.81, 146.83, 164.81, 196.0], wave: "sawtooth" },
+  { id: 1, name: "Salsa", file: "salsa.mp3", bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" }
 ];
 
 const FIREBASE_CONFIG = {
@@ -68,7 +68,14 @@ const state = {
   wantedStartGameTime: 0,
   lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "", dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0 },
   remoteEntities: {
-    cars: {}, policeCars: {}, policeBots: {}, npcs: {}, cows: {}, bulls: {}, dogs: {}, forestAnimals: {}
+    cars: {},
+    policeCars: {},
+    policeBots: {},
+    npcs: {},
+    cows: {},
+    bulls: {},
+    dogs: {},
+    forestAnimals: {}
   },
   player: {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
@@ -80,8 +87,16 @@ const state = {
       botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
       parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0
     },
-    hasDog: false, equippedWeapon: null, rodUses: 0, ownedCar: null, garagedCar: null,
-    children: [], contacts: [], wantedUntil: 0, hiddenUntil: 0, lastSeen: Date.now(),
+    hasDog: false,
+    equippedWeapon: null,
+    rodUses: 0,
+    ownedCar: null,
+    garagedCar: null,
+    children: [],
+    contacts: [],
+    wantedUntil: 0,
+    hiddenUntil: 0,
+    lastSeen: Date.now(),
     x: -36, z: 0, rotY: Math.PI / 2
   },
   inVehicle: null,
@@ -102,11 +117,18 @@ const state = {
   attackAnimTime: 0
 };
 
-function serverNow() { return Date.now() + (state.serverTimeOffset || 0); }
+function serverNow() {
+  return Date.now() + (state.serverTimeOffset || 0);
+}
+
 const fmtCOP = (n) => "$" + Math.round(n || 0).toLocaleString("es-CO");
 const cleanUser = (u) => (u || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
 const r1 = (n) => Math.round((n || 0) * 10) / 10;
-function getMaxHP() { return 100 + Math.max(0, state.player.strength - 10) * 2; }
+
+function getMaxHP() {
+  return 100 + Math.max(0, state.player.strength - 10) * 2;
+}
+
 function getPayMultiplier() {
   let mult = 1;
   if (state.player.level >= 10) mult = 1.35;
@@ -114,112 +136,181 @@ function getPayMultiplier() {
   if (state.bridgeFlag === state.player.faction) mult += 0.10;
   return mult;
 }
+
 function getMyOwnedHouseId() {
   const entry = Object.entries(state.houses || {}).find(([, h]) => h && h.owner === state.player.user);
   return entry ? entry[0] : null;
 }
+
 async function hashPass(str) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("2B_" + str));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
+
 function showToast(msg, ms = 2800) {
   const container = document.getElementById("toast-container");
   if (!container) return;
   const el = document.createElement("div");
-  el.className = "toast"; el.textContent = msg;
+  el.className = "toast";
+  el.textContent = msg;
   container.appendChild(el);
-  while (container.children.length > 3) container.removeChild(container.firstChild);
-  setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, ms);
+  while (container.children.length > 3) {
+    container.removeChild(container.firstChild);
+  }
+  setTimeout(() => {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }, ms);
 }
 
+/* SISTEMA DE AUDIO ESPACIAL (disparo realista + radio MP3 con salto aleatorio) */
 const SoundFX = {
   ctx: null,
-  radioAudio: null,
-  radioStationLoaded: -1,
+  _step: 0,
+  _lastBeat: 0,
+  _noiseBuf: null,
+  _radioAudios: {},
+  _activeStation: null,
 
   ensure() {
     if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
   },
+
   volForDist(dist, maxDist = 45) {
     if (dist <= 2) return 1;
     if (dist >= maxDist) return 0;
     return Math.max(0, 1 - dist / maxDist);
   },
+
   play(freq = 520, dur = 0.08, type = "sine", vol = 1) {
     if (vol <= 0.02) return;
     try {
       this.ensure();
-      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-      o.type = type; o.frequency.value = freq;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
       g.gain.setValueAtTime(0.06 * Math.min(1, vol), this.ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
-      o.connect(g); g.connect(this.ctx.destination);
-      o.start(); o.stop(this.ctx.currentTime + dur);
+      o.connect(g);
+      g.connect(this.ctx.destination);
+      o.start();
+      o.stop(this.ctx.currentTime + dur);
     } catch (_) {}
   },
+
   coin(vol = 1) { this.play(880, 0.07, "triangle", vol); setTimeout(() => this.play(1180, 0.1, "triangle", vol), 60); },
   alert(vol = 1) { this.play(320, 0.18, "sawtooth", vol); setTimeout(() => this.play(220, 0.22, "sawtooth", vol), 160); },
   hit(vol = 1) { this.play(120, 0.22, "square", vol); },
-  bark(vol = 1) { this.play(420, 0.07, "square", vol); setTimeout(() => this.play(340, 0.09, "square", vol), 90); },
-  honk(vol = 1) { this.play(410, 0.26, "sawtooth", vol * 0.85); this.play(515, 0.26, "sawtooth", vol * 0.65); },
-  moo(vol = 1) { this.play(135, 0.38, "sawtooth", vol * 0.55); setTimeout(() => this.play(110, 0.25, "sawtooth", vol * 0.4), 180); },
 
+  // Disparo realista: ruido blanco explosivo filtrado + golpe grave seco + cola
   shot(vol = 1) {
     if (vol <= 0.02) return;
     try {
       this.ensure();
-      const t = this.ctx.currentTime;
-      const bufSize = this.ctx.sampleRate * 0.16;
-      const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.18));
-      const noise = this.ctx.createBufferSource(); noise.buffer = buf;
-      const filter = this.ctx.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = 1400; filter.Q.value = 0.7;
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.45 * vol, t);
-      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      noise.connect(filter); filter.connect(ng); ng.connect(this.ctx.destination);
-      noise.start(t);
+      const now = this.ctx.currentTime;
+      const dur = 0.28;
+      if (!this._noiseBuf) {
+        const len = Math.floor(this.ctx.sampleRate * dur);
+        this._noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = this._noiseBuf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.055));
+        }
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this._noiseBuf;
 
-      const osc = this.ctx.createOscillator(), og = this.ctx.createGain();
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1600, now);
+      filter.frequency.exponentialRampToValueAtTime(320, now + 0.18);
+      filter.Q.value = 0.7;
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.45 * Math.min(1, vol), now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      noise.start(now);
+
+      // Golpe grave (kick de la pólvora)
+      const osc = this.ctx.createOscillator();
+      const oGain = this.ctx.createGain();
       osc.type = "triangle";
-      osc.frequency.setValueAtTime(160, t);
-      osc.frequency.exponentialRampToValueAtTime(38, t + 0.11);
-      og.gain.setValueAtTime(0.35 * vol, t);
-      og.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-      osc.connect(og); og.connect(this.ctx.destination);
-      osc.start(t); osc.stop(t + 0.13);
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+      oGain.gain.setValueAtTime(0.35 * Math.min(1, vol), now);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(oGain);
+      oGain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.12);
     } catch (_) {}
   },
 
-  playRadioStation(stationIdx, jumpRandom = false) {
+  bark(vol = 1) { this.play(420, 0.07, "square", vol); setTimeout(() => this.play(340, 0.09, "square", vol), 90); },
+  honk(vol = 1) { this.play(410, 0.22, "sawtooth", vol * 0.7); this.play(515, 0.22, "sawtooth", vol * 0.5); },
+  moo(vol = 1) { this.play(135, 0.38, "sawtooth", vol * 0.55); setTimeout(() => this.play(110, 0.25, "sawtooth", vol * 0.4), 180); },
+
+  // Radio MP3 real (reggaeton.mp3 / salsa.mp3) con salto aleatorio de tiempo
+  _getRadioAudio(stationIdx) {
     const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
-    if (!this.radioAudio) {
-      this.radioAudio = new Audio();
-      this.radioAudio.loop = true;
-      this.radioAudio.preload = "auto";
+    if (!this._radioAudios[st.id]) {
+      const a = new Audio(st.file);
+      a.loop = true;
+      a.preload = "auto";
+      this._radioAudios[st.id] = a;
     }
-    const mustReload = this.radioStationLoaded !== st.id;
-    const seekRandom = () => {
-      const dur = (isFinite(this.radioAudio.duration) && this.radioAudio.duration > 10) ? this.radioAudio.duration : st.approxSec;
-      this.radioAudio.currentTime = Math.floor(Math.random() * Math.max(1, dur - 15));
+    return this._radioAudios[st.id];
+  },
+
+  jumpRadioStation(stationIdx) {
+    const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
+    const audio = this._getRadioAudio(st.id);
+    // Pausar el otro género
+    Object.entries(this._radioAudios).forEach(([id, a]) => {
+      if (Number(id) !== st.id) { a.pause(); }
+    });
+    const doJump = () => {
+      try {
+        if (audio.duration && isFinite(audio.duration) && audio.duration > 10) {
+          audio.currentTime = Math.random() * (audio.duration - 8);
+        }
+      } catch (_) {}
+      audio.volume = 0.65;
+      audio.play().catch(() => {});
     };
-    if (mustReload) {
-      this.radioStationLoaded = st.id;
-      this.radioAudio.src = st.file;
-      this.radioAudio.addEventListener("loadedmetadata", () => {
-        if (jumpRandom) seekRandom();
-        this.radioAudio.play().catch(() => {});
-      }, { once: true });
-    } else if (jumpRandom) {
-      seekRandom();
+    if (audio.readyState >= 1) doJump();
+    else {
+      audio.addEventListener("loadedmetadata", doJump, { once: true });
+      audio.play().catch(() => {});
     }
-    this.radioAudio.volume = 0.65;
-    this.radioAudio.play().catch(() => {});
+    this._activeStation = st.id;
   },
 
   stopRadio() {
-    if (this.radioAudio) this.radioAudio.pause();
+    Object.values(this._radioAudios).forEach(a => {
+      try { a.pause(); } catch (_) {}
+    });
+    this._activeStation = null;
+  },
+
+  tickRadio(stationIdx, vol = 1) {
+    if (vol <= 0.03) {
+      this.stopRadio();
+      return;
+    }
+    const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
+    const audio = this._getRadioAudio(st.id);
+    if (this._activeStation !== st.id) {
+      this.jumpRadioStation(st.id);
+    }
+    audio.volume = Math.max(0, Math.min(1, vol * 0.75));
+    if (audio.paused) {
+      audio.play().catch(() => {});
+    }
   }
 };
