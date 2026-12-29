@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel Admin - Dos Banderas 3D</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <style>
+    body {
+      overflow-y: auto !important;
+      touch-action: auto !important;
+      user-select: text !important;
+      -webkit-user-select: text !important;
+      padding: 16px;
+      background: var(--bg-dark);
+    }
+    .admin-wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .admin-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .user-card {
+      background: rgba(30, 41, 59, 0.92);
+      border: 1px solid var(--border-soft);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+      font-weight: 700;
+    }
+    .hash-box {
+      font-size: 10px;
+      color: #94a3b8;
+      background: #0b1220;
+      padding: 6px 8px;
+      border-radius: 8px;
+      word-break: break-all;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    @media (max-width: 520px) {
+      .grid-3 { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="admin-wrap">
+    <div class="admin-header">
+      <div>
+        <h2 style="font-size:20px;font-weight:900;">🛠️ Panel Admin · Dos Banderas</h2>
+        <small style="color:#94a3b8;">Edita dinero, vida, fuerza y contraseñas de los jugadores.</small>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="action-btn" onclick="loadUsers()">🔄 Recargar</button>
+        <a href="index.html" class="mini-btn" style="text-decoration:none;display:flex;align-items:center;">🎮 Ir al juego</a>
+      </div>
+    </div>
+
+    <input id="search-user" type="text" placeholder="Buscar por usuario o nombre..." oninput="renderUsers()" />
+    <div id="status-msg" style="font-size:12px;color:#38bdf8;">Cargando usuarios...</div>
+    <div id="users-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/net.js"></script>
+  <script>
+    let allUsers = {};
+
+    async function loadUsers() {
+      const status = document.getElementById("status-msg");
+      status.textContent = "Cargando usuarios desde la base de datos...";
+      allUsers = {};
+
+      try {
+        if (window.NetSync && !NetSync.enabled) {
+          NetSync.init();
+        }
+
+        if (window.NetSync && NetSync.enabled && NetSync.db) {
+          const snap = await NetSync.db.ref("users").once("value");
+          allUsers = snap.val() || {};
+          status.textContent = `✅ Conectado a Firebase · ${Object.keys(allUsers).length} usuarios encontrados.`;
+        } else {
+          // Respaldo con localStorage si no hay Firebase activo
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith("db_user_")) {
+              const userKey = k.replace("db_user_", "");
+              allUsers[userKey] = JSON.parse(localStorage.getItem(k));
+            }
+          }
+          status.textContent = `⚠️ Modo local (localStorage) · ${Object.keys(allUsers).length} usuarios.`;
+        }
+      } catch (err) {
+        status.textContent = "❌ Error al cargar usuarios: " + (err.message || err);
+      }
+
+      renderUsers();
+    }
+
+    function renderUsers() {
+      const list = document.getElementById("users-list");
+      const q = (document.getElementById("search-user").value || "").trim().toLowerCase();
+      const entries = Object.entries(allUsers).filter(([key, rec]) => {
+        const name = (rec?.profile?.name || "").toLowerCase();
+        return !q || key.toLowerCase().includes(q) || name.includes(q);
+      });
+
+      if (!entries.length) {
+        list.innerHTML = `<div class="user-card"><small>No se encontraron usuarios.</small></div>`;
+        return;
+      }
+
+      list.innerHTML = entries.map(([key, rec]) => {
+        const p = rec?.profile || {};
+        const safeKey = key.replace(/'/g, "");
+        return `
+          <div class="user-card" id="card-${safeKey}">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div>
+                <strong style="font-size:15px;">${p.name || key}</strong>
+                <span style="font-size:11px;color:#94a3b8;margin-left:6px;">@${key} · ${p.faction || "pueblo"}</span>
+              </div>
+              <span style="font-size:11px;color:#facc15;font-weight:800;">Nv ${p.level ?? 1}</span>
+            </div>
+
+            <div class="hash-box">
+              <strong>passHash (irreversible):</strong> ${rec?.passHash || "Sin contraseña"}
+            </div>
+
+            <div class="grid-3">
+              <div class="field">
+                <label>💵 Dinero</label>
+                <input id="money-${safeKey}" type="number" value="${p.money ?? 0}" />
+              </div>
+              <div class="field">
+                <label>❤️ Vida (HP)</label>
+                <input id="hp-${safeKey}" type="number" value="${p.hp ?? 100}" />
+              </div>
+              <div class="field">
+                <label>💪 Fuerza</label>
+                <input id="str-${safeKey}" type="number" value="${p.strength ?? 10}" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>🔑 Nueva contraseña (opcional, reemplaza el hash)</label>
+              <input id="pass-${safeKey}" type="text" placeholder="Dejar vacío para no cambiar" />
+            </div>
+
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
+              <button class="action-btn" onclick="saveUser('${safeKey}')">💾 Guardar cambios</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function saveUser(userKey) {
+      const rec = allUsers[userKey];
+      if (!rec) return;
+
+      const money = Number(document.getElementById(`money-${userKey}`).value);
+      const hp = Number(document.getElementById(`hp-${userKey}`).value);
+      const strength = Number(document.getElementById(`str-${userKey}`).value);
+      const newPass = document.getElementById(`pass-${userKey}`).value.trim();
+
+      const updatedProfile = {
+        ...(rec.profile || {}),
+        money: isNaN(money) ? 0 : money,
+        hp: isNaN(hp) ? 100 : hp,
+        strength: isNaN(strength) ? 10 : strength
+      };
+
+      const updatedRecord = {
+        ...rec,
+        profile: updatedProfile
+      };
+
+      if (newPass.length > 0) {
+        if (newPass.length < 4) {
+          alert("La nueva contraseña debe tener al menos 4 caracteres.");
+          return;
+        }
+        updatedRecord.passHash = await hashPass(newPass);
+      }
+
+      try {
+        if (window.NetSync && NetSync.enabled && NetSync.db) {
+          await NetSync.db.ref("users/" + userKey).set(updatedRecord);
+        }
+        localStorage.setItem("db_user_" + userKey, JSON.stringify(updatedRecord));
+        allUsers[userKey] = updatedRecord;
+        document.getElementById(`pass-${userKey}`).value = "";
+        if (typeof showToast === "function") {
+          showToast(`✅ Usuario @${userKey} actualizado`);
+        } else {
+          alert(`Usuario @${userKey} actualizado`);
+        }
+        renderUsers();
+      } catch (err) {
+        alert("Error al guardar: " + (err.message || err));
+      }
+    }
+
+    loadUsers();
+  </script>
+</body>
+</html>
