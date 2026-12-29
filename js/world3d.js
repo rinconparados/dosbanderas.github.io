@@ -1,9 +1,9 @@
-/* MOTOR 3D OPTIMIZADO PARA MÓVIL CON INTERPOLACIÓN, LOTES ALINEADOS Y ANIMACIONES DE ACCIÓN */
+/* MOTOR 3D OPTIMIZADO PARA MÓVIL: 6 LOTES POR CUADRA, OBREROS EN OBRAS, EJÉRCITO PATRULLANDO Y CARROS SIN CRUZAR EL RÍO */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
   colliders: [], places: [], traffic: [], policeCars: [], npcs: [], policeBots: [],
-  armyBots: [], trafficLights: [],
+  armyBots: [], workerBots: [], trafficLights: [],
   streetDogs: [], petDogMesh: null, petDogAttackCd: 0,
   streetLights: [], windowLights: [],
   cows: [], bulls: [], tracers: [],
@@ -108,7 +108,7 @@ window.World3D = {
       this.places.push({ id, label: "Vitrina / Pesca ($500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
     });
 
-    // Cultivos en los límites exteriores de las ciudades (fuera de calles y lotes)
+    // Cultivos en los límites exteriores de las ciudades
     [[-124, 112, "cultivo_p", "Cultivos Pueblo"], [124, 112, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
       const field = new THREE.Mesh(new THREE.BoxGeometry(18, 0.25, 14), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
       field.position.set(x, 0.12, z); this.scene.add(field);
@@ -338,17 +338,26 @@ window.World3D = {
 
   buildHousePlot(x, z, id, label, price, kind = "bot_work") {
     const g = new THREE.Group();
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.3, 7.5), new THREE.MeshLambertMaterial({ color: kind === "empty_lot" ? 0x4ade80 : 0x94a3b8 }));
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.3, 7.0), new THREE.MeshLambertMaterial({ color: kind === "empty_lot" ? 0x4ade80 : 0x94a3b8 }));
     floor.position.y = 0.15; g.add(floor);
-    const signPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.18), new THREE.MeshLambertMaterial({ color: 0xffffff })); signPost.position.set(0, 1.0, 2.9);
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.16), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); signBoard.position.set(0, 2.0, 2.9);
+    const signPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.0, 0.18), new THREE.MeshLambertMaterial({ color: 0xffffff })); signPost.position.set(0, 1.0, 2.6);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 0.16), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); signBoard.position.set(0, 2.0, 2.6);
     const forSaleSign = new THREE.Group(); forSaleSign.add(signPost, signBoard); forSaleSign.visible = kind === "empty_lot"; g.add(forSaleSign);
-    const walls = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.4, 5.8), new THREE.MeshLambertMaterial({ color: 0xfed7aa })); walls.position.y = 1.8; walls.visible = false; g.add(walls);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.0, 0.15), new THREE.MeshLambertMaterial({ color: 0x451a03 })); door.position.set(0, 1.0, 2.95); door.visible = false; g.add(door);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.2, 2.4, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.7; roof.rotation.y = Math.PI / 4; roof.visible = false; g.add(roof);
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(6.5, 3.4, 5.4), new THREE.MeshLambertMaterial({ color: 0xfed7aa })); walls.position.y = 1.8; walls.visible = false; g.add(walls);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.0, 0.15), new THREE.MeshLambertMaterial({ color: 0x451a03 })); door.position.set(0, 1.0, 2.75); door.visible = false; g.add(door);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.0, 2.4, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.7; roof.rotation.y = Math.PI / 4; roof.visible = false; g.add(roof);
     g.position.set(x, 0, z); this.scene.add(g);
     this.houseMeshes[id] = { walls, door, roof, forSaleSign, kind };
-    this.places.push({ id, label, kind, price, emoji: kind === "empty_lot" ? "🟩" : "🧱", type: "house", x, z: z + (z < 0 ? 5.2 : -5.2), radius: 5.5 });
+    this.places.push({ id, label, kind, price, emoji: kind === "empty_lot" ? "🟩" : "🧱", type: "house", x, z: z + (z < 0 ? 4.8 : -4.8), radius: 5.2 });
+
+    // Si es una obra, agregar un NPC obrero trabajando allí
+    if (kind === "bot_work") {
+      const worker = this.createHumanoid(0xf97316, false, 0xfacc15);
+      worker.position.set(x + 2.2, 0, z + 1.5);
+      worker.rotation.y = -Math.PI / 2;
+      this.scene.add(worker);
+      this.workerBots.push({ mesh: worker, label: "👷 Obrero" });
+    }
   },
 
   updateHouseVisuals() {
@@ -367,7 +376,7 @@ window.World3D = {
   },
 
   buildCities() {
-    // Edificios principales centrados dentro de sus cuadras (sin pisar calles)
+    // Edificios principales acomodados y mirando hacia la calle principal
     this.buildBuilding(-47, -23, "tienda_p", "Tienda Pueblo", "🏪", "shop", 0xfacc15);
     this.buildBuilding(-47, -69, "gov_p", "Gobernación Pueblo", "🏛️", "governor", 0x854d0e, 11, 9, 5.8);
     this.buildBuilding(-89, -23, "ferret_p", "Ferretería Pueblo", "🛠️", "hardware", 0xd97706);
@@ -383,7 +392,7 @@ window.World3D = {
     this.buildBuilding(47, 23, "taller_o", "Taller Orden", "🔧", "workshop", 0x334155);
     this.buildBuilding(89, -69, "pol_o", "Estación Policía Orden", "🚔", "police_station", 0x1e3a8a);
 
-    // Parques alineados en sus propias cuadras
+    // Parques en sus propias cuadras
     const parkP = new THREE.Mesh(new THREE.BoxGeometry(18, 0.22, 14), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
     parkP.position.set(-89, 0.11, 69); this.scene.add(parkP);
     this.places.push({ id: "park_p", label: "Parque Pueblo", emoji: "🌳", type: "gym", x: -89, z: 69, radius: 7 });
@@ -392,23 +401,11 @@ window.World3D = {
     parkO.position.set(89, 0.11, 69); this.scene.add(parkO);
     this.places.push({ id: "park_o", label: "Parque Entrenamiento", emoji: "💪", type: "gym", x: 89, z: 69, radius: 7 });
 
-    // Lotes estrictamente dentro de las cuadras libres (evita calles y edificios)
-    const lotBlocksPueblo = [
-      { cx: -47, cz: 69, kind: "bot_work", name: "Obra Pueblo" },
-      { cx: -47, cz: 69, ox: 10, oz: 0, kind: "empty_lot", name: "Lote Pueblo" },
-      { cx: -47, cz: 69, ox: -10, oz: 0, kind: "empty_lot", name: "Lote Pueblo" }
-    ];
-    lotBlocksPueblo.forEach((b, i) => {
-      this.buildHousePlot(b.cx + (b.ox || 0), b.cz + (b.oz || 0), `lp_clean_${i}`, b.name, b.kind === "bot_work" ? 85000 : 70000, b.kind);
-    });
-
-    const lotBlocksOrden = [
-      { cx: 47, cz: 69, kind: "bot_work", name: "Obra Orden" },
-      { cx: 47, cz: 69, ox: 10, oz: 0, kind: "empty_lot", name: "Lote Orden" },
-      { cx: 47, cz: 69, ox: -10, oz: 0, kind: "empty_lot", name: "Lote Orden" }
-    ];
-    lotBlocksOrden.forEach((b, i) => {
-      this.buildHousePlot(b.cx + (b.ox || 0), b.cz + (b.oz || 0), `lo_clean_${i}`, b.name, b.kind === "bot_work" ? 110000 : 90000, b.kind);
+    // 6 LOTES POR CUADRA (3 arriba y 3 abajo dentro del bloque residencial)
+    const offsets6 = [[-10, -7], [0, -7], [10, -7], [-10, 7], [0, 7], [10, 7]];
+    offsets6.forEach(([ox, oz], i) => {
+      this.buildHousePlot(-47 + ox, 69 + oz, `lp_b_${i}`, i === 0 ? "Obra Pueblo" : `Lote Pueblo ${i + 1}`, i === 0 ? 85000 : 70000, i === 0 ? "bot_work" : "empty_lot");
+      this.buildHousePlot(47 + ox, 69 + oz, `lo_b_${i}`, i === 0 ? "Obra Orden" : `Lote Orden ${i + 1}`, i === 0 ? 110000 : 90000, i === 0 ? "bot_work" : "empty_lot");
     });
   },
 
@@ -448,7 +445,6 @@ window.World3D = {
     const s = Math.sin(mesh.userData.walkPhase);
 
     if (actionMode === "farm") {
-      // Se agacha hacia adelante y mueve las manos cosechando
       mesh.rotation.x = 0.45;
       mesh.position.y = -0.32 + Math.abs(s) * 0.08;
       armL.rotation.x = -0.9 + s * 0.35;
@@ -456,7 +452,6 @@ window.World3D = {
       legL.rotation.x = -0.35;
       legR.rotation.x = -0.35;
     } else if (actionMode === "work") {
-      // Movimiento de construcción / martillar
       mesh.rotation.x = 0.22;
       mesh.position.y = -0.14;
       armR.rotation.x = -1.2 + s * 0.7;
@@ -519,14 +514,14 @@ window.World3D = {
 
   buildPoliceCars() {
     [
-      { id: "pcar_0", x: -75, z: -46, dir: 1, homeX: -75, homeZ: -46 },
-      { id: "pcar_1", x: 75, z: -46, dir: -1, homeX: 75, homeZ: -46 },
-      { id: "pcar_2", x: -30, z: 46, dir: -1, homeX: -30, homeZ: 46 }
+      { id: "pcar_0", x: -75, z: -46, dir: 1, minX: -115, maxX: -20, homeZ: -46 },
+      { id: "pcar_1", x: 75, z: -46, dir: -1, minX: 20, maxX: 115, homeZ: -46 },
+      { id: "pcar_2", x: -65, z: 46, dir: -1, minX: -115, maxX: -20, homeZ: 46 }
     ].forEach(p => {
       const mesh = this.createCarMesh(0x0f172a, false, true);
       mesh.position.set(p.x, 0, p.z); mesh.rotation.y = p.dir === 1 ? 0 : Math.PI;
       this.scene.add(mesh);
-      this.policeCars.push({ id: p.id, mesh, dir: p.dir, homeX: p.homeX, homeZ: p.homeZ, hitCd: 0, hp: 350, dead: false, respawnAt: 0 });
+      this.policeCars.push({ id: p.id, mesh, dir: p.dir, minX: p.minX, maxX: p.maxX, homeZ: p.homeZ, hitCd: 0, hp: 350, dead: false, respawnAt: 0 });
     });
   },
 
@@ -548,16 +543,16 @@ window.World3D = {
 
   buildBridgeArmy() {
     [
-      { x: -13, z: -4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15 },
-      { x: -13, z: 4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15 },
-      { x: 13, z: -4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6 },
-      { x: 13, z: 4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6 }
+      { x: -13, z: -4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
+      { x: -13, z: 4.5, faction: "pueblo", label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
+      { x: 13, z: -4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: 1 },
+      { x: 13, z: 4.5, faction: "orden", label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: -1 }
     ].forEach(a => {
       const m = this.createHumanoid(a.col, false, a.cap);
       m.position.set(a.x, 0, a.z);
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
-      this.armyBots.push({ mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, label: a.label, hitCd: 0 });
+      this.armyBots.push({ mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, label: a.label, dir: a.dir, hitCd: 0 });
     });
   },
 
