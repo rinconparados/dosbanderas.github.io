@@ -1,5 +1,5 @@
 const GAME_CONFIG = {
-  worldHalf: 118,
+  worldHalf: 220,
   riverMinX: -12,
   riverMaxX: 12,
   bridgeMinZ: -10,
