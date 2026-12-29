@@ -289,7 +289,7 @@ window.World3D = {
       { id: "hide_5", x: 90, z: 170 }
     ];
     const geo = new THREE.CircleGeometry(3.2, 20);
-    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false });
+    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.88, depthWrite: false });
     coords.forEach(c => {
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
@@ -297,7 +297,7 @@ window.World3D = {
       this.scene.add(m);
       const spot = { id: c.id, x: c.x, z: c.z, mesh: m };
       this.hidingSpots.push(spot);
-      this.places.push({ id: c.id, label: "Esconderse (nadie te ve)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 4.5 });
+      this.places.push({ id: c.id, label: "Esconderse (a pie o en carro)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 5.5 });
     });
   },
 
@@ -1009,12 +1009,14 @@ window.World3D = {
       m.position.x += (p.x - m.position.x) * factor;
       m.position.z += (p.z - m.position.z) * factor;
       m.rotation.y = p.rotY || 0;
-      m.visible = !p.carId;
-      this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
+      // Si está en el círculo negro (hid=1), se oculta completamente para los rivales
+      m.visible = !p.carId && !p.hid;
+      this.setHumanoidOpacity(m, p.hid ? 0.12 : 1.0);
       this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk);
 
       const dm = this.otherDogMeshes[id];
       if (dm) {
+        dm.visible = !p.hid;
         dm.position.x += ((p.x + 1.6) - dm.position.x) * Math.min(1, dt * 6);
         dm.position.z += ((p.z + 1.6) - dm.position.z) * Math.min(1, dt * 6);
         dm.rotation.y = p.rotY || 0;
