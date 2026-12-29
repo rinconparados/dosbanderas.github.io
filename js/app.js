@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO: SINCRONIZACIÓN TOTAL EN VIVO, SUPERVIVENCIA, PVP, PERRO DOMABLE Y RENDIMIENTO MÓVIL */
+/* LÓGICA DEL JUEGO: SINCRONIZACIÓN TOTAL, WALL SLIDING, TAXIS, PERSECUCIÓN POLICIAL CON DESPLIEGUE, VACAS QUIETAS Y SUPERVIVENCIA AJUSTADA */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -308,7 +308,6 @@ const Game = {
       NetSync.broadcastShot(state.player.x, state.player.z, state.player.rotY);
     } else SoundFX.hit();
 
-    // PvP real contra otros jugadores
     Object.values(state.otherPlayers).forEach(op => {
       const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
       if (d <= range && op.user) {
@@ -318,7 +317,6 @@ const Game = {
       }
     });
 
-    // Policías a pie
     World3D.policeBots.forEach(pb => {
       if (!pb.dead && Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) <= range) {
         pb.hp -= dmg; state.player.wantedUntil = serverNow() + 40000;
@@ -327,25 +325,22 @@ const Game = {
       }
     });
 
-    // Patrullas
     World3D.policeCars.forEach(pc => {
       if (!pc.dead && Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z) <= range + 1.5) {
         pc.hp -= dmg; state.player.wantedUntil = serverNow() + 45000;
-        if (pc.hp <= 0) { pc.dead = true; pc.respawnAt = serverNow() + 12000; pc.mesh.visible = false; state.player.money += 7500; showToast("🚓 ¡Patrulla destruida! (+$7.500)"); }
+        if (pc.hp <= 0) { pc.dead = true; pc.respawnAt = serverNow() + 12000; pc.mesh.visible = false; pc.officerOut = false; state.player.money += 7500; showToast("🚓 ¡Patrulla destruida! (+$7.500)"); }
         NetSync.updateEntityDamage("policeCars", pc.id, pc.hp, pc.dead);
       }
     });
 
-    // Peatones (NPCs)
     World3D.npcs.forEach(n => {
-      if (!n.dead && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) <= range) {
+      if (!n.dead && !n.inTaxi && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) <= range) {
         n.hp -= dmg; state.player.wantedUntil = serverNow() + 25000;
         if (n.hp <= 0) { n.dead = true; n.respawnAt = serverNow() + 10000; n.mesh.visible = false; state.player.money += 1200; showToast("💥 +$1.200"); }
         NetSync.updateEntityDamage("npcs", n.id, n.hp, n.dead);
       }
     });
 
-    // Toros
     World3D.bulls.forEach(b => {
       if (!b.dead && Math.hypot(b.mesh.position.x - state.player.x, b.mesh.position.z - state.player.z) <= range) {
         b.hp -= dmg; state.bullsAngryUntil = serverNow() + 15000;
@@ -472,7 +467,11 @@ const Game = {
     document.getElementById("btn-store-car").classList.add("hidden");
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
-  closeModal() { if (state.miniGame) { clearInterval(state.miniGame.timer); state.miniGame = null; } document.getElementById("action-modal").classList.add("hidden"); },
+  closeModal() {
+    if (state.miniGame) { clearInterval(state.miniGame.timer); state.miniGame = null; }
+    if (window._activeCowRef) window._activeCowRef.busy = false;
+    document.getElementById("action-modal").classList.add("hidden");
+  },
   openModal(title, html) { document.getElementById("modal-title").textContent = title; document.getElementById("modal-body").innerHTML = html; document.getElementById("action-modal").classList.remove("hidden"); },
   buyProperty(id, price) {
     const ownedId = getMyOwnedHouseId();
@@ -518,10 +517,12 @@ const Game = {
       showToast("🐄 ¡Vaca atada! Camina y te seguirá");
     }
   },
-  milkCow() {
+  milkCow(cowRef) {
     this.closeModal();
     if ((state.player.bag.balde || 0) <= 0) return showToast("Necesitas un 🪣 Balde (cómpralo en la Ferretería)");
+    if (cowRef) cowRef.busy = true;
     this.runTimedAction("farm", "🐄 Ordeñando vaca", 3000, () => {
+      if (cowRef) cowRef.busy = false;
       state.player.bag.leche = (state.player.bag.leche || 0) + 1;
       SoundFX.coin(); showToast("🥛 +1 Leche fresca");
       this.saveProfile(); this.updateHUD();
@@ -559,10 +560,11 @@ const Game = {
       });
     } else if (t.type === "cow") {
       const cow = t.cowRef;
+      cow.busy = true;
       const isTied = state.tiedCow === cow;
       window._activeCowRef = cow;
       this.openModal("🐄 Vaca", `
-        <div class="action-item"><strong>🥛 Ordeñar (requiere Balde)</strong><button class="action-btn" onclick="Game.milkCow()">Ordeñar</button></div>
+        <div class="action-item"><strong>🥛 Ordeñar (requiere Balde)</strong><button class="action-btn" onclick="Game.milkCow(window._activeCowRef)">Ordeñar</button></div>
         <div class="action-item"><strong>${isTied ? "🪢 Soltar vaca" : "🪢 Llevar con cuerda"}</strong><button class="action-btn" onclick="Game.tieOrUntieCow(window._activeCowRef)">${isTied ? "Soltar" : "Atar"}</button></div>
       `);
     } else if (t.type === "illegal") {
@@ -789,15 +791,15 @@ function animate(now) {
   World3D.streetLights.forEach(sl => { sl.bulbMat.color.setHex(nightAmt > 0.4 ? 0xfef08a : 0x64748b); sl.haloMat.opacity = nightAmt * 0.25; });
   World3D.windowLights.forEach(wm => wm.color.setHex(nightAmt > 0.4 ? 0xfde047 : 0x334155));
 
-  // Semáforos sincronizados
+  // Semáforos sincronizados usando materiales compartidos (rápido y ligero)
   state.trafficPhase = Math.floor(sNow / 8000) % 2;
   const horizRed = state.trafficPhase === 1;
-  World3D.trafficLights.forEach(tl => {
-    tl.redMat.color.setHex(horizRed ? 0xef4444 : 0x450a0a);
-    tl.greenMat.color.setHex(horizRed ? 0x14532d : 0x22c55e);
-  });
+  if (World3D.trafficMats.red && World3D.trafficMats.green) {
+    World3D.trafficMats.red.color.setHex(horizRed ? 0xef4444 : 0x450a0a);
+    World3D.trafficMats.green.color.setHex(horizRed ? 0x14532d : 0x22c55e);
+  }
 
-  // Limpieza y movimiento de tracers (rayos de disparo)
+  // Limpieza de tracers
   for (let i = World3D.tracers.length - 1; i >= 0; i--) {
     const tr = World3D.tracers[i];
     tr.life -= dt;
@@ -807,7 +809,7 @@ function animate(now) {
     }
   }
 
-  // Movimiento del jugador + drenaje realista de energía/hambre/sed
+  // Movimiento del jugador CON DESLIZAMIENTO EN PAREDES (Wall Sliding)
   const inputMag = Math.hypot(joy.x, joy.y);
   let moveSpeed = 0;
   const canSprint = state.sprinting && state.player.energy > 10 && !state.inVehicle;
@@ -818,21 +820,25 @@ function animate(now) {
     const rgtX = Math.cos(World3D.camYawOffset), rgtZ = -Math.sin(World3D.camYawOffset);
     const dirX = fwdX * (-joy.y) + rgtX * joy.x, dirZ = fwdZ * (-joy.y) + rgtZ * joy.x;
     const len = Math.hypot(dirX, dirZ) || 1;
-    const nx = state.player.x + (dirX / len) * moveSpeed * dt, nz = state.player.z + (dirZ / len) * moveSpeed * dt;
-    if (World3D.canMoveTo(nx, nz)) { state.player.x = nx; state.player.z = nz; }
+    const nx = state.player.x + (dirX / len) * moveSpeed * dt;
+    const nz = state.player.z + (dirZ / len) * moveSpeed * dt;
+
+    // Prueba X y Z por separado para deslizarse suavemente por las paredes
+    if (World3D.canMoveTo(nx, state.player.z)) state.player.x = nx;
+    if (World3D.canMoveTo(state.player.x, nz)) state.player.z = nz;
     state.player.rotY = Math.atan2(dirX, dirZ);
 
-    if (canSprint) state.player.energy = Math.max(0, state.player.energy - 6.5 * dt);
-    else state.player.energy = Math.max(0, state.player.energy - 0.6 * dt);
+    if (canSprint) state.player.energy = Math.max(0, state.player.energy - 5.5 * dt);
+    else state.player.energy = Math.max(0, state.player.energy - 0.5 * dt);
   } else {
-    state.player.energy = Math.min(100, state.player.energy + 1.8 * dt);
+    state.player.energy = Math.min(100, state.player.energy + 2.0 * dt);
   }
 
-  // Supervivencia pasiva (hambre y sed)
-  state.player.hunger = Math.max(0, state.player.hunger - 0.28 * dt);
-  state.player.thirst = Math.max(0, state.player.thirst - 0.36 * dt);
+  // Supervivencia más relajada (20-25 min reales por barra)
+  state.player.hunger = Math.max(0, state.player.hunger - 0.06 * dt);
+  state.player.thirst = Math.max(0, state.player.thirst - 0.08 * dt);
   if (state.player.hunger <= 0 || state.player.thirst <= 0) {
-    state.player.hp = Math.max(0, state.player.hp - 1.5 * dt);
+    state.player.hp = Math.max(0, state.player.hp - 1.0 * dt);
     if (state.player.hp <= 0) Game.triggerDeath("hospital");
   }
 
@@ -844,7 +850,7 @@ function animate(now) {
     World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode);
   }
 
-  // Perro mascota sigue al jugador
+  // Perro mascota
   if (World3D.petDogMesh) {
     const dx = (state.player.x - Math.sin(state.player.rotY) * 1.8) - World3D.petDogMesh.position.x;
     const dz = (state.player.z - Math.cos(state.player.rotY) * 1.8) - World3D.petDogMesh.position.z;
@@ -856,14 +862,12 @@ function animate(now) {
     }
   }
 
-  // Obreros (solo los cercanos para ahorrar CPU en móvil)
   World3D.workerBots.forEach(wb => {
     if (Math.hypot(wb.mesh.position.x - state.player.x, wb.mesh.position.z - state.player.z) < 60) {
       World3D.animateHumanoid(wb.mesh, 0, dt, "work");
     }
   });
 
-  // Fauna de los linderos (movimiento local suave y culling)
   World3D.forestAnimals.forEach(fa => {
     if (Math.hypot(fa.mesh.position.x - state.player.x, fa.mesh.position.z - state.player.z) > 95) return;
     fa.mesh.position.x += fa.dir * 0.9 * dt;
@@ -890,54 +894,127 @@ function animate(now) {
   const isWanted = sNow < (state.player.wantedUntil || 0);
 
   if (state.isHost) {
-    // Respawn de entidades muertas en el Host
     World3D.policeBots.forEach(pb => {
       if (pb.dead && sNow >= pb.respawnAt) { pb.dead = false; pb.hp = 220; pb.mesh.position.set(pb.homeX, 0, pb.homeZ); pb.mesh.visible = true; }
     });
     World3D.policeCars.forEach(pc => {
-      if (pc.dead && sNow >= pc.respawnAt) { pc.dead = false; pc.hp = 350; pc.mesh.position.set(pc.minX + 10, 0, pc.homeZ); pc.mesh.visible = true; }
+      if (pc.dead && sNow >= pc.respawnAt) { pc.dead = false; pc.hp = 350; pc.officerOut = false; pc.mesh.position.set(pc.minX + 10, 0, pc.homeZ); pc.mesh.visible = true; }
     });
     World3D.npcs.forEach(n => {
-      if (n.dead && sNow >= n.respawnAt) { n.dead = false; n.hp = 60; n.mesh.position.set(n.baseX, 0, n.baseZ); n.mesh.visible = true; }
+      if (n.dead && sNow >= n.respawnAt) { n.dead = false; n.hp = 60; n.inTaxi = false; n.mesh.position.set(n.baseX, 0, n.baseZ); n.mesh.visible = true; }
     });
     World3D.bulls.forEach(b => {
       if (b.dead && sNow >= b.respawnAt) { b.dead = false; b.hp = 90; b.mesh.position.set(b.homeX, 0, b.homeZ); b.mesh.visible = true; }
     });
 
-    // Tráfico en mapa ampliado
+    // TRÁFICO EN FILA + TAXIS LLEVANDO BOTS
     World3D.traffic.forEach(c => {
       if (c.parked || c.driver) return;
+
+      // Si es taxi y está haciendo parada para recoger/dejar bot
+      if (c.isTaxi && c.taxiStopTimer > 0) {
+        c.taxiStopTimer -= dt;
+        if (c.taxiStopTimer <= 0 && c.passengerBot) {
+          // Bajar al bot después de un trayecto corto si ya avanzó
+        }
+        return;
+      }
+
+      // Freno en semáforos de la avenida principal (z = 0)
       const stopAtLight = horizRed && World3D.trafficLights.some(tl => {
-        const dist = (tl.x - c.mesh.position.x) * c.dir; return dist > 3 && dist < 11;
+        if (Math.abs(tl.z - (c.laneZ || 0)) > 6) return false;
+        const dist = (tl.x - c.mesh.position.x) * c.dir;
+        return dist > 3 && dist < 11;
       });
       if (stopAtLight) return;
+
+      // Freno para NO encimarse con otro carro en el mismo carril
+      const blockedAhead = World3D.traffic.some(other => {
+        if (other === c || other.parked) return false;
+        if (Math.abs(other.mesh.position.z - c.mesh.position.z) > 2.2) return false;
+        const dist = (other.mesh.position.x - c.mesh.position.x) * c.dir;
+        return dist > 0 && dist < 8.5;
+      });
+      if (blockedAhead) return;
+
+      // Lógica de TAXI: recoger bot libre cercano y soltarlo al cruzar el mapa
+      if (c.isTaxi) {
+        if (!c.passengerBot) {
+          const nearbyBot = World3D.npcs.find(n =>
+            !n.dead && !n.inTaxi &&
+            Math.hypot(n.mesh.position.x - c.mesh.position.x, n.mesh.position.z - c.mesh.position.z) < 7.5
+          );
+          if (nearbyBot) {
+            c.passengerBot = nearbyBot;
+            nearbyBot.inTaxi = true;
+            nearbyBot.mesh.visible = false;
+            c.taxiStopTimer = 1.6;
+            return;
+          }
+        } else if (Math.abs(c.mesh.position.x) > 135) {
+          const bot = c.passengerBot;
+          bot.inTaxi = false;
+          bot.mesh.position.set(c.mesh.position.x, 0, c.mesh.position.z + (c.dir === 1 ? 3.5 : -3.5));
+          bot.mesh.visible = true;
+          c.passengerBot = null;
+          c.taxiStopTimer = 1.5;
+          return;
+        }
+      }
+
       c.mesh.position.x += c.dir * c.speed * dt;
       if (c.mesh.position.x > 152) c.mesh.position.x = -152;
       if (c.mesh.position.x < -152) c.mesh.position.x = 152;
     });
 
-    // Patrullas
-    World3D.policeCars.forEach(pc => {
+    // PATRULLAS: PERSEGUIR Y BAJAR POLICÍA A PIE
+    World3D.policeCars.forEach((pc, idx) => {
       if (pc.dead) return;
-      pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * 0.8 * dt;
-      pc.mesh.position.x += pc.dir * 6 * dt;
-      if (pc.mesh.position.x <= pc.minX) { pc.mesh.position.x = pc.minX; pc.dir = 1; }
-      if (pc.mesh.position.x >= pc.maxX) { pc.mesh.position.x = pc.maxX; pc.dir = -1; }
-      pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
+      const dx = state.player.x - pc.mesh.position.x;
+      const dz = state.player.z - pc.mesh.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (isWanted && dist < 65) {
+        if (dist > 10.5) {
+          const stepX = pc.mesh.position.x + (dx / dist) * 10.5 * dt;
+          const stepZ = pc.mesh.position.z + (dz / dist) * 10.5 * dt;
+          if (World3D.canMoveTo(stepX, pc.mesh.position.z, 1.4)) pc.mesh.position.x = stepX;
+          if (World3D.canMoveTo(pc.mesh.position.x, stepZ, 1.4)) pc.mesh.position.z = stepZ;
+          pc.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
+        } else if (!pc.officerOut) {
+          // Al estar cerca, frena y despliega un policía a pie
+          pc.officerOut = true;
+          const pbot = World3D.policeBots[idx];
+          if (pbot) {
+            pbot.dead = false;
+            pbot.hp = 220;
+            pbot.mesh.visible = true;
+            pbot.mesh.position.set(pc.mesh.position.x + 2.4, 0, pc.mesh.position.z + 2.0);
+          }
+          showToast("🚓 ¡Un policía se bajó de la patrulla!");
+        }
+      } else {
+        if (!isWanted) pc.officerOut = false;
+        pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * 0.8 * dt;
+        pc.mesh.position.x += pc.dir * 6 * dt;
+        if (pc.mesh.position.x <= pc.minX) { pc.mesh.position.x = pc.minX; pc.dir = 1; }
+        if (pc.mesh.position.x >= pc.maxX) { pc.mesh.position.x = pc.maxX; pc.dir = -1; }
+        pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
+      }
     });
 
     // Peatones (NPCs)
     World3D.npcs.forEach(n => {
-      if (n.dead) return;
+      if (n.dead || n.inTaxi) return;
       n.mesh.position.x += n.dir * 1.6 * dt;
       if (Math.abs(n.mesh.position.x - n.baseX) > 6) n.dir *= -1;
       n.mesh.rotation.y = n.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       World3D.animateHumanoid(n.mesh, 3.2, dt);
     });
 
-    // Vacas
+    // Vacas (quietas si están atadas o siendo ordeñadas)
     World3D.cows.forEach(c => {
-      if (c.tied) return;
+      if (c.tied || c.busy) return;
       c.mesh.position.x += c.dir * 0.7 * dt;
       if (Math.abs(c.mesh.position.x - c.homeX) > 2.5) c.dir *= -1;
       c.mesh.rotation.y = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -969,13 +1046,11 @@ function animate(now) {
       NetSync.pushEntities();
     }
 
-    // Generar evento del puente automáticamente cada 3 minutos si no hay uno
     if (now - Game.lastEventCheck > 180000) {
       Game.lastEventCheck = now;
       if (!state.worldEvent) NetSync.spawnWorldEvent();
     }
   } else {
-    /* CLIENTES: Interpolación COMPLETA para ver exactamente lo mismo que el Host */
     World3D.traffic.forEach(c => {
       if (state.inVehicle?.id === c.id) return;
       const d = re.cars?.[c.id];
@@ -1017,7 +1092,7 @@ function animate(now) {
       }
     });
     World3D.cows.forEach(c => {
-      if (c.tied) return;
+      if (c.tied || c.busy) return;
       const d = re.cows?.[c.id];
       if (!d) return;
       c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF;
@@ -1047,7 +1122,7 @@ function animate(now) {
     });
   }
 
-  // Persecución de policía si eres buscado
+  // Persecución de policía a pie
   World3D.policeBots.forEach(pb => {
     if (pb.dead) return;
     const dx = state.player.x - pb.mesh.position.x;
@@ -1055,8 +1130,10 @@ function animate(now) {
     const dist = Math.hypot(dx, dz);
     if (isWanted && dist < 35) {
       if (state.isHost && dist > 2.2) {
-        pb.mesh.position.x += (dx / dist) * 6.8 * dt;
-        pb.mesh.position.z += (dz / dist) * 6.8 * dt;
+        const px = pb.mesh.position.x + (dx / dist) * 6.8 * dt;
+        const pz = pb.mesh.position.z + (dz / dist) * 6.8 * dt;
+        if (World3D.canMoveTo(px, pb.mesh.position.z)) pb.mesh.position.x = px;
+        if (World3D.canMoveTo(pb.mesh.position.x, pz)) pb.mesh.position.z = pz;
         pb.mesh.rotation.y = Math.atan2(dx, dz);
         World3D.animateHumanoid(pb.mesh, 7.5, dt);
       }
@@ -1101,7 +1178,7 @@ function animate(now) {
   World3D.camera.position.set(state.player.x + Math.sin(World3D.camYawOffset) * camDist, camH, state.player.z + Math.cos(World3D.camYawOffset) * camDist);
   World3D.camera.lookAt(state.player.x, 1.8, state.player.z);
 
-  // Detección de interacción cercana
+  // Interacción cercana
   let found = null;
   if (state.worldEvent && Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z) < 6) {
     found = { type: "event_crate", label: "Abrir Camión Blindado ($35k)" };
@@ -1117,7 +1194,7 @@ function animate(now) {
   if (!found && !state.inVehicle) {
     for (const c of World3D.traffic) {
       if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 5.2) {
-        found = { type: "car", label: c.parked ? "Subir al carro" : "Robar Carro", ref: c }; break;
+        found = { type: "car", label: c.parked ? "Subir al carro" : (c.isTaxi ? "Robar Taxi" : "Robar Carro"), ref: c }; break;
       }
     }
   }
@@ -1125,7 +1202,6 @@ function animate(now) {
   const ib = document.getElementById("interact-btn");
   if (found && !state.busyAction) { document.getElementById("interact-text").textContent = found.label; ib.classList.remove("hidden"); } else ib.classList.add("hidden");
 
-  // Envío a Firebase y HUD
   if (now - Game.lastNet > GAME_CONFIG.netPlayerMs) {
     Game.lastNet = now;
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
