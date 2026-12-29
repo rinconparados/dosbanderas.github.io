@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO: TIENDA, FERRETERÍA, GOBERNACIÓN, HOSPITAL, POLICÍA, EJÉRCITO Y OBREROS */
+/* LÓGICA DEL JUEGO: LINTERNA ACTIVA, CUERDA PARA VACAS, MARTILLO Y EDIFICIOS 100% USABLES */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -66,6 +66,8 @@ const AuthUI = {
     state.player.hp = Math.max(35, state.player.hp || getMaxHP());
     state.playerId = "u_" + state.player.user;
     state.started = true;
+    state.flashlightOn = false;
+    state.tiedCow = null;
     if (document.getElementById("auth-remember")?.checked) localStorage.setItem("db_last_session", state.player.user);
     document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("hud").classList.remove("hidden");
@@ -115,6 +117,13 @@ const PhoneUI = {
     if (!txt || !state.activeChatPeer) return;
     NetSync.sendPrivateMsg(state.activeChatPeer, txt.slice(0, 160));
     inp.value = ""; SoundFX.play(700, 0.06);
+  },
+  toggleFlashlight() {
+    if ((state.player.bag.linterna || 0) <= 0) return showToast("Compra una linterna en la Ferretería");
+    state.flashlightOn = !state.flashlightOn;
+    if (World3D.flashlight) World3D.flashlight.intensity = state.flashlightOn ? 3.2 : 0;
+    showToast(state.flashlightOn ? "🔦 Linterna encendida" : "🔦 Linterna apagada");
+    this.render();
   },
   useItem(key) {
     if (state.busyAction || !state.player.bag[key]) return;
@@ -181,7 +190,8 @@ const PhoneUI = {
         <div class="action-item"><div><strong>🥛 Leche (${b.leche || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('leche')">Tomar</button></div>
         <div class="action-item"><div><strong>🐟 Pescado (${b.pescado || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('pescado')">Comer</button></div>
         <div class="action-item"><div><strong>🩹 Botiquín (${b.botiquin || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('botiquin')">Usar</button></div>
-        <div class="action-item"><div><strong>🪣 Balde (${b.balde || 0})</strong> · 🧰 Ganzúa (${b.ganzua || 0})</div></div>
+        <div class="action-item"><div><strong>🔦 Linterna (${b.linterna || 0})</strong></div><button class="action-btn" onclick="PhoneUI.toggleFlashlight()">${state.flashlightOn ? "Apagar" : "Encender"}</button></div>
+        <div class="action-item"><div><strong>🪣 Balde (${b.balde || 0}) · 🪢 Cuerda (${b.cuerda || 0}) · 🔨 Martillo (${b.martillo || 0})</strong></div></div>
       `;
     } else if (this.tab === "bank") {
       el.innerHTML = `<div class="action-item"><div><strong>Saldo</strong><small style="color:#4ade80;font-size:16px;font-weight:800;">${fmtCOP(state.player.money)}</small></div></div>`;
@@ -425,12 +435,36 @@ const Game = {
   },
   workHouse(id) {
     this.closeModal();
-    this.runTimedAction("work", "🧱 Trabajando en obra", 4500, () => {
+    const hasHammer = (state.player.bag.martillo || 0) > 0;
+    const dur = hasHammer ? 3000 : 4500;
+    this.runTimedAction("work", hasHammer ? "🔨 Trabajando (con martillo)" : "🧱 Trabajando en obra", dur, () => {
       const h = state.houses[id] || { progress: 10, owner: null, residents: [] };
-      h.progress = Math.min(100, h.progress + 15);
-      const pay = Math.round(5500 * getPayMultiplier());
+      h.progress = Math.min(100, h.progress + (hasHammer ? 25 : 15));
+      const basePay = 5500 + (hasHammer ? 2000 : 0);
+      const pay = Math.round(basePay * getPayMultiplier());
       state.player.money += pay; this.addXP(35); NetSync.saveHouse(id, h);
       SoundFX.coin(); showToast(`🧱 +${fmtCOP(pay)} · Obra al ${h.progress}%`);
+      this.saveProfile(); this.updateHUD();
+    });
+  },
+  tieOrUntieCow(cowRef) {
+    this.closeModal();
+    if (state.tiedCow === cowRef) {
+      state.tiedCow = null; cowRef.tied = false;
+      showToast("🪢 Soltaste la vaca");
+    } else {
+      if ((state.player.bag.cuerda || 0) <= 0) return showToast("Compra una 🪢 Cuerda en la Ferretería");
+      if (state.tiedCow) state.tiedCow.tied = false;
+      state.tiedCow = cowRef; cowRef.tied = true;
+      showToast("🐄 ¡Vaca atada! Camina y te seguirá");
+    }
+  },
+  milkCow() {
+    this.closeModal();
+    if ((state.player.bag.balde || 0) <= 0) return showToast("Necesitas un 🪣 Balde (cómpralo en la Ferretería)");
+    this.runTimedAction("farm", "🐄 Ordeñando vaca", 3000, () => {
+      state.player.bag.leche = (state.player.bag.leche || 0) + 1;
+      SoundFX.coin(); showToast("🥛 +1 Leche fresca");
       this.saveProfile(); this.updateHUD();
     });
   },
@@ -453,12 +487,21 @@ const Game = {
         this.saveProfile(); this.updateHUD();
       });
     } else if (t.type === "cow") {
-      if ((state.player.bag.balde || 0) <= 0) return showToast("Necesitas un 🪣 Balde (cómpralo en la Ferretería)");
-      this.runTimedAction("farm", "🐄 Ordeñando vaca", 3000, () => {
-        state.player.bag.leche = (state.player.bag.leche || 0) + 1;
-        SoundFX.coin(); showToast("🥛 +1 Leche fresca");
-        this.saveProfile(); this.updateHUD();
-      });
+      const cow = t.cowRef;
+      const isTied = state.tiedCow === cow;
+      window._activeCowRef = cow;
+      this.openModal("🐄 Vaca", `
+        <div class="action-item"><strong>🥛 Ordeñar (requiere Balde)</strong><button class="action-btn" onclick="Game.milkCow()">Ordeñar</button></div>
+        <div class="action-item"><strong>${isTied ? "🪢 Soltar vaca" : "🪢 Llevar con cuerda"}</strong><button class="action-btn" onclick="Game.tieOrUntieCow(window._activeCowRef)">${isTied ? "Soltar" : "Atar"}</button></div>
+      `);
+    } else if (t.type === "illegal") {
+      this.openModal("🕶️ Mercado Clandestino", `
+        <div class="action-item"><strong>🔪 Cuchillo ($12.000)</strong><button class="action-btn" onclick="Game.buyItem('cuchillo',12000,'Cuchillo');state.player.equippedWeapon='cuchillo';Game.updateWeaponButton();">Comprar</button></div>
+        <div class="action-item"><strong>🔫 Pistola ($35.000)</strong><button class="action-btn danger" onclick="Game.buyItem('pistola',35000,'Pistola');state.player.equippedWeapon='pistola';Game.updateWeaponButton();">Comprar</button></div>
+      `);
+    } else if (t.type === "raft") {
+      state.player.x = state.player.x < 0 ? 15 : -15;
+      showToast("🛶 Cruzaste el río en la balsa ilegal");
     } else if (t.type === "shop") {
       this.openModal(t.label, `
         <h4 style="color:#fde047;margin:4px 0;">🛒 Comprar</h4>
@@ -473,11 +516,11 @@ const Game = {
       `);
     } else if (t.type === "hardware") {
       this.openModal(t.label, `
-        <div class="action-item"><strong>🪣 Balde para ordeñar ($5.000)</strong><button class="action-btn" onclick="Game.buyItem('balde',5000,'Balde')">Comprar</button></div>
-        <div class="action-item"><strong>🧰 Ganzúa ($6.000)</strong><button class="action-btn" onclick="Game.buyItem('ganzua',6000,'Ganzúa')">Comprar</button></div>
-        <div class="action-item"><strong>🔨 Martillo ($7.000)</strong><button class="action-btn" onclick="Game.buyItem('martillo',7000,'Martillo')">Comprar</button></div>
-        <div class="action-item"><strong>🔦 Linterna ($4.000)</strong><button class="action-btn" onclick="Game.buyItem('linterna',4000,'Linterna')">Comprar</button></div>
-        <div class="action-item"><strong>🪢 Cuerda ($3.500)</strong><button class="action-btn" onclick="Game.buyItem('cuerda',3500,'Cuerda')">Comprar</button></div>
+        <div class="action-item"><div><strong>🪣 Balde ($5.000)</strong><small>Ordeñar vacas</small></div><button class="action-btn" onclick="Game.buyItem('balde',5000,'Balde')">Comprar</button></div>
+        <div class="action-item"><div><strong>🪢 Cuerda ($3.500)</strong><small>Llevar vacas contigo</small></div><button class="action-btn" onclick="Game.buyItem('cuerda',3500,'Cuerda')">Comprar</button></div>
+        <div class="action-item"><div><strong>🔦 Linterna ($4.000)</strong><small>Alumbrar de noche (Bolsa)</small></div><button class="action-btn" onclick="Game.buyItem('linterna',4000,'Linterna')">Comprar</button></div>
+        <div class="action-item"><div><strong>🔨 Martillo ($7.000)</strong><small>+$2.000 y más rápido en obras</small></div><button class="action-btn" onclick="Game.buyItem('martillo',7000,'Martillo')">Comprar</button></div>
+        <div class="action-item"><div><strong>🧰 Ganzúa ($6.000)</strong><small>Forzar carros</small></div><button class="action-btn" onclick="Game.buyItem('ganzua',6000,'Ganzúa')">Comprar</button></div>
       `);
     } else if (t.type === "governor") {
       const wanted = serverNow() < (state.player.wantedUntil || 0);
@@ -508,7 +551,7 @@ const Game = {
     } else if (t.type === "house") {
       const h = state.houses[t.id] || { progress: t.kind === "bot_work" ? 10 : 0, owner: null, residents: [] };
       const isMine = h.owner === state.player.user;
-      if (t.kind === "bot_work" && h.progress < 100 && !h.owner) this.openModal(t.label, `<button class="btn-primary" onclick="Game.workHouse('${t.id}')">🧱 Trabajar (+${fmtCOP(5500 * getPayMultiplier())})</button>`);
+      if (t.kind === "bot_work" && h.progress < 100 && !h.owner) this.openModal(t.label, `<button class="btn-primary" onclick="Game.workHouse('${t.id}')">🧱 Trabajar (+${fmtCOP((5500 + ((state.player.bag.martillo || 0) > 0 ? 2000 : 0)) * getPayMultiplier())})</button>`);
       else if (!h.owner) this.openModal(t.label, `<p>${fmtCOP(t.price)}</p><button class="btn-primary" onclick="Game.buyProperty('${t.id}', ${t.price})">💰 Comprar</button>`);
       else if (isMine) this.openModal("Mi Casa", `<button class="action-btn" onclick="Game.closeModal();Game.runTimedAction('sleep','😴 Durmiendo',3000,()=>{state.player.energy=100;Game.updateHUD();})">🛏️ Dormir gratis</button><button class="action-btn danger" onclick="Game.sellHouseToState('${t.id}', ${t.price})">🏛️ Vender al Estado (70%)</button>`);
       else this.openModal("Propiedad Privada", `<p>Pertenece a <b>@${h.owner}</b>.</p>`);
@@ -590,8 +633,10 @@ function updateLabels() {
     if (sp) html += `<div class="chat-bubble" style="left:${sp.x}px;top:${sp.y}px">${myB.text.replace(/</g, "&lt;")}</div>`;
   }
   World3D.places.forEach(p => {
-    if (Math.hypot(p.x - state.player.x, p.z - state.player.z) < 24) {
-      const sp = proj(p.x, 4.2, p.z);
+    const px = p.cowRef ? p.cowRef.mesh.position.x : p.x;
+    const pz = p.cowRef ? p.cowRef.mesh.position.z : p.z;
+    if (Math.hypot(px - state.player.x, pz - state.player.z) < 24) {
+      const sp = proj(px, 4.2, pz);
       if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${p.emoji || ""} ${p.label}</div>`;
     }
   });
@@ -675,10 +720,21 @@ function animate(now) {
     World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode);
   }
 
-  // Animación de obreros en las obras
   World3D.workerBots.forEach(wb => World3D.animateHumanoid(wb.mesh, 0, dt, "work"));
-
   World3D.interpolateOtherPlayers(dt);
+
+  // Si tienes una vaca atada con la cuerda, te sigue
+  if (state.tiedCow) {
+    const cow = state.tiedCow;
+    const dx = state.player.x - cow.mesh.position.x;
+    const dz = state.player.z - cow.mesh.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 3.2) {
+      cow.mesh.position.x += (dx / dist) * 5.2 * dt;
+      cow.mesh.position.z += (dz / dist) * 5.2 * dt;
+      cow.mesh.rotation.y = Math.atan2(dx, dz);
+    }
+  }
 
   const lerpF = Math.min(1, dt * 10);
   const re = state.remoteEntities;
@@ -694,7 +750,6 @@ function animate(now) {
       if (c.mesh.position.x > 122) c.mesh.position.x = -122;
       if (c.mesh.position.x < -122) c.mesh.position.x = 122;
     });
-    // Patrullas se devuelven ANTES del río en calles mochas (z = ±46)
     World3D.policeCars.forEach(pc => {
       if (pc.dead) return;
       pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * 0.8 * dt;
@@ -704,6 +759,7 @@ function animate(now) {
       pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
     });
     World3D.cows.forEach(c => {
+      if (c.tied) return;
       c.mesh.position.x += c.dir * 0.7 * dt;
       if (Math.abs(c.mesh.position.x - c.homeX) > 2.5) c.dir *= -1;
       c.mesh.rotation.y = c.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -736,6 +792,7 @@ function animate(now) {
       pb.dead = !!d.d; pb.hp = d.h ?? pb.hp; pb.mesh.visible = !pb.dead;
     });
     World3D.cows.forEach(c => {
+      if (c.tied) return;
       const d = re.cows?.[c.id];
       if (!d) return;
       c.mesh.position.x += (d.x - c.mesh.position.x) * lerpF;
@@ -744,7 +801,6 @@ function animate(now) {
     });
   }
 
-  // Ejército del puente ahora patrulla y se mueve con animación
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   World3D.armyBots.forEach(a => {
     a.mesh.position.z += a.dir * 1.4 * dt;
@@ -767,7 +823,13 @@ function animate(now) {
 
   let found = null;
   if (state.worldEvent && Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z) < 6) found = { type: "event_crate", label: "Abrir Camión Blindado ($35k)" };
-  if (!found) for (const p of World3D.places) if (Math.hypot(p.x - state.player.x, p.z - state.player.z) < p.radius) { found = p; break; }
+  if (!found) {
+    for (const p of World3D.places) {
+      const px = p.cowRef ? p.cowRef.mesh.position.x : p.x;
+      const pz = p.cowRef ? p.cowRef.mesh.position.z : p.z;
+      if (Math.hypot(px - state.player.x, pz - state.player.z) < p.radius) { found = p; break; }
+    }
+  }
   if (!found && !state.inVehicle) for (const c of World3D.traffic) if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 5.2) { found = { type: "car", label: c.parked ? "Subir al carro" : "Robar Carro", ref: c }; break; }
   state.nearbyTarget = found;
   const ib = document.getElementById("interact-btn");
