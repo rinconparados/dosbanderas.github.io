@@ -2,8 +2,7 @@
    DOS BANDERAS — VERSIÓN ACTUALIZADA:
    PIES NATURALES, 3 PATRULLAS MÁS LENTAS, POLICÍAS CON MÁS VIDA,
    CAPTURA A LOS 3 GOLPES (QUITA ARMAS + 10% DINERO),
-   TOROS SOLO ATACAN AL ORDEÑAR O SI LES PEGAN,
-   POSTES DE LUZ Y VENTANAS DE NOCHE, ÁRBOLES
+   TOROS SOLO ATACAN AL ORDEÑAR O SI LES PEGAN
    ========================================================= */
 
 const GAME_CONFIG = {
@@ -444,9 +443,7 @@ const AuthUI = {
       localStorage.removeItem("db_last_session");
     }
 
-    const authEl = document.getElementById("auth-screen");
-    authEl.classList.add("hidden");
-    authEl.style.display = "none";
+    document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("hud").classList.remove("hidden");
     if (state.player.ownedCar || state.player.garagedCars.length > 0) {
       document.getElementById("btn-spawn-car").classList.remove("hidden");
@@ -1218,6 +1215,7 @@ window.World3D = {
     if (!mesh || !mesh.userData) return;
     const { armL, armR, legL, legR } = mesh.userData;
     if (speed > 0.3) {
+      // Movimiento de pies y brazos más natural y controlado
       this.walkPhase += dt * (speed > 10 ? 7.5 : 5.0);
       const s = Math.sin(this.walkPhase) * 0.28;
       armL.rotation.x = s * 0.85; armR.rotation.x = -s * 0.85;
@@ -1302,6 +1300,7 @@ window.World3D = {
   },
 
   buildPoliceCars() {
+    // Reducido a 3 patrullas, con más vida (350 HP)
     [
       { x: -75, z: -46, dir: 1, homeX: -75, homeZ: -46 },
       { x: 75, z: -46, dir: -1, homeX: 75, homeZ: -46 },
@@ -1346,6 +1345,7 @@ window.World3D = {
   },
 
   buildPoliceBots() {
+    // Más vida para policías a pie (220 HP)
     [
       [-46, 8], [-16, -8], [-86, -12], [-96, -8],
       [46, -8], [16, 8], [86, -12], [96, -8]
@@ -1506,6 +1506,7 @@ const Game = {
       }
     });
 
+    // Si le pegas a un toro, los toros se enfurecen
     World3D.bulls.forEach(b => {
       if (!b.dead && Math.hypot(b.mesh.position.x - state.player.x, b.mesh.position.z - state.player.z) <= range) {
         b.hp -= dmg; hitSomething = true;
@@ -1520,6 +1521,7 @@ const Game = {
       }
     });
 
+    // Si le pegas a una vaca, los toros se enfurecen
     World3D.cows.forEach(c => {
       if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) <= range) {
         hitSomething = true;
@@ -1722,6 +1724,7 @@ const Game = {
     state.copHits = 0;
 
     if (cause === "jail") {
+      // Pierde el 10% del dinero y TODAS las armas
       const lost = Math.round(state.player.money * 0.10);
       state.player.money = Math.max(0, state.player.money - lost);
       const hadWeapons = (state.player.bag.cuchillo || 0) > 0 || (state.player.bag.pistola || 0) > 0;
@@ -2268,6 +2271,7 @@ function animate(now) {
   const target = state.inVehicle ? state.inVehicle.mesh : World3D.playerMesh;
   if (!World3D.renderer || !World3D.scene || !World3D.camera || !target) return;
 
+  // Ciclo día/noche + encendido automático de postes de luz y ventanas
   state.dayTime = (state.dayTime + dt * 0.0022) % 1;
   const isNight = state.dayTime < 0.24 || state.dayTime > 0.78;
   World3D.scene.background.setHex(isNight ? 0x090d16 : 0x87ceeb);
@@ -2328,6 +2332,7 @@ function animate(now) {
     if (!state.inVehicle) state.player.energy = Math.max(0, state.player.energy - (state.sprinting ? 1.1 : 0.25) * dt);
   }
 
+  // Perro mascota
   if (state.player.hasDog && World3D.petDogMesh) {
     const dx = (state.player.x + 1.8) - World3D.petDogMesh.position.x;
     const dz = (state.player.z + 1.8) - World3D.petDogMesh.position.z;
@@ -2350,6 +2355,7 @@ function animate(now) {
     }
   }
 
+  // Perros callejeros
   World3D.streetDogs.forEach(d => {
     if (d.tamed) return;
     d.mesh.position.x += d.dir * 2.0 * dt;
@@ -2357,6 +2363,7 @@ function animate(now) {
     d.mesh.rotation.y = d.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
   });
 
+  // Toros bravos: solo atacan si sacaste leche o le pegaste al toro/vaca
   const bullsAngry = Date.now() < (state.bullsAngryUntil || 0);
   World3D.bulls.forEach(b => {
     if (b.dead) {
@@ -2384,6 +2391,7 @@ function animate(now) {
     }
   });
 
+  // NPCs
   World3D.npcs.forEach(n => {
     if (n.hitCd > 0) n.hitCd -= dt;
     if (n.dead) {
@@ -2408,6 +2416,7 @@ function animate(now) {
     }
   });
 
+  // Daño por atropello
   if (state.inVehicle && moveSpeed > 5) {
     World3D.npcs.forEach(n => {
       if (!n.dead && (n.hitCd || 0) <= 0 && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) < 2.8) {
@@ -2488,6 +2497,7 @@ function animate(now) {
       const dz = state.player.z - pc.mesh.position.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d < 85) {
+        // Patrulla más lenta al perseguir (11.5)
         const nx = pc.mesh.position.x + (dx / d) * 11.5 * dt;
         const nz = pc.mesh.position.z + (dz / d) * 11.5 * dt;
         if (World3D.canMoveTo(nx, nz, 1.4)) { pc.mesh.position.x = nx; pc.mesh.position.z = nz; }
@@ -2499,6 +2509,7 @@ function animate(now) {
         }
       }
     } else {
+      // Patrulla más lenta al rondar (6.5)
       const nx = pc.mesh.position.x + pc.dir * 6.5 * dt;
       if (Math.abs(nx - pc.homeX) > 36 || !World3D.canMoveTo(nx, pc.mesh.position.z, 1.4)) pc.dir *= -1;
       else pc.mesh.position.x = nx;
