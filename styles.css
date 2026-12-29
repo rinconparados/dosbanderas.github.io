@@ -403,3 +403,20 @@ input, select {
   text-align: center;
   max-width: 90%;
 }
+
+.minimap-wrap {
+  margin-top: 6px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  background: #166534;
+}
+#minimap-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
