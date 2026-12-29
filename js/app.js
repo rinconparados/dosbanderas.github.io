@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO, HOST LOOP, MINIMAPA GIRATORIO Y ETIQUETAS */
+/* LÓGICA DEL JUEGO: TIENDA, FERRETERÍA, GOBERNACIÓN, HOSPITAL, POLICÍA, EJÉRCITO Y OBREROS */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -177,9 +177,11 @@ const PhoneUI = {
       el.innerHTML = `
         <div class="action-item"><div><strong>🍞 Pan (${b.pan || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('pan')">Comer</button></div>
         <div class="action-item"><div><strong>💧 Agua (${b.agua || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('agua')">Beber</button></div>
+        <div class="action-item"><div><strong>☕ Energizante/Café (${b.cafe || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('cafe')">Tomar</button></div>
         <div class="action-item"><div><strong>🥛 Leche (${b.leche || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('leche')">Tomar</button></div>
         <div class="action-item"><div><strong>🐟 Pescado (${b.pescado || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('pescado')">Comer</button></div>
         <div class="action-item"><div><strong>🩹 Botiquín (${b.botiquin || 0})</strong></div><button class="action-btn" onclick="PhoneUI.useItem('botiquin')">Usar</button></div>
+        <div class="action-item"><div><strong>🪣 Balde (${b.balde || 0})</strong> · 🧰 Ganzúa (${b.ganzua || 0})</div></div>
       `;
     } else if (this.tab === "bank") {
       el.innerHTML = `<div class="action-item"><div><strong>Saldo</strong><small style="color:#4ade80;font-size:16px;font-weight:800;">${fmtCOP(state.player.money)}</small></div></div>`;
@@ -223,24 +225,19 @@ function drawMiniMap() {
   ctx.fillStyle = "#166534";
   ctx.fillRect(0, 0, w, h);
   ctx.translate(cx, cy);
-  // Gira el mapa según hacia dónde mira el jugador
   ctx.rotate(state.player.rotY - Math.PI);
   const toX = (wx) => (wx - state.player.x) * scale;
   const toY = (wz) => (wz - state.player.z) * scale;
-  // Río
   ctx.fillStyle = "#0ea5e9";
   ctx.fillRect(toX(GAME_CONFIG.riverMinX), -300, (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, 600);
-  // Calles principales
   ctx.fillStyle = "#334155";
   [-92, -46, 0, 46, 92].forEach(z => ctx.fillRect(-300, toY(z - 5), 600, 10 * scale));
   [-110, -68, -26, 26, 68, 110].forEach(x => ctx.fillRect(toX(x - 4.5), -300, 9 * scale, 600));
-  // Otros jugadores
   Object.values(state.otherPlayers).forEach(op => {
     ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
     ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 4, 0, Math.PI * 2); ctx.fill();
   });
   ctx.restore();
-  // Flecha verde fija mirando hacia adelante
   ctx.fillStyle = "#22c55e";
   ctx.beginPath();
   ctx.moveTo(cx, cy - 8);
@@ -260,6 +257,20 @@ const Game = {
     const p = { ...state.player };
     NetSync.saveUserProfile(key, p);
     localStorage.setItem("db_user_" + key, JSON.stringify({ ...JSON.parse(localStorage.getItem("db_user_" + key) || "{}"), profile: p }));
+  },
+  buyItem(key, price, label) {
+    if (state.player.money < price) return showToast(`Necesitas ${fmtCOP(price)}`);
+    state.player.money -= price;
+    state.player.bag[key] = (state.player.bag[key] || 0) + 1;
+    SoundFX.coin(); showToast(`✅ Compraste ${label}`);
+    this.saveProfile(); this.updateHUD();
+  },
+  sellItem(key, price, label) {
+    if ((state.player.bag[key] || 0) <= 0) return showToast(`No tienes ${label} para vender`);
+    state.player.bag[key]--;
+    state.player.money += price;
+    SoundFX.coin(); showToast(`💸 Vendiste ${label} (+${fmtCOP(price)})`);
+    this.saveProfile(); this.updateHUD();
   },
   updateWeaponButton() {
     const btn = document.getElementById("btn-attack");
@@ -441,6 +452,54 @@ const Game = {
         state.player.money += pay; SoundFX.coin(); showToast(`🌾 +1 Cosecha y +${fmtCOP(pay)}`);
         this.saveProfile(); this.updateHUD();
       });
+    } else if (t.type === "cow") {
+      if ((state.player.bag.balde || 0) <= 0) return showToast("Necesitas un 🪣 Balde (cómpralo en la Ferretería)");
+      this.runTimedAction("farm", "🐄 Ordeñando vaca", 3000, () => {
+        state.player.bag.leche = (state.player.bag.leche || 0) + 1;
+        SoundFX.coin(); showToast("🥛 +1 Leche fresca");
+        this.saveProfile(); this.updateHUD();
+      });
+    } else if (t.type === "shop") {
+      this.openModal(t.label, `
+        <h4 style="color:#fde047;margin:4px 0;">🛒 Comprar</h4>
+        <div class="action-item"><strong>🍞 Pan ($2.000)</strong><button class="action-btn" onclick="Game.buyItem('pan',2000,'Pan')">Comprar</button></div>
+        <div class="action-item"><strong>💧 Agua ($1.500)</strong><button class="action-btn" onclick="Game.buyItem('agua',1500,'Agua')">Comprar</button></div>
+        <div class="action-item"><strong>☕ Energizante/Café ($3.000)</strong><button class="action-btn" onclick="Game.buyItem('cafe',3000,'Energizante')">Comprar</button></div>
+        <div class="action-item"><strong>🩹 Botiquín ($8.000)</strong><button class="action-btn" onclick="Game.buyItem('botiquin',8000,'Botiquín')">Comprar</button></div>
+        <h4 style="color:#4ade80;margin:8px 0 4px;">💰 Vender</h4>
+        <div class="action-item"><strong>🐟 Pescado (+$4.500)</strong><button class="action-btn" onclick="Game.sellItem('pescado',4500,'Pescado')">Vender</button></div>
+        <div class="action-item"><strong>🌾 Cosecha (+$3.500)</strong><button class="action-btn" onclick="Game.sellItem('cosecha',3500,'Cosecha')">Vender</button></div>
+        <div class="action-item"><strong>🥛 Leche (+$4.000)</strong><button class="action-btn" onclick="Game.sellItem('leche',4000,'Leche')">Vender</button></div>
+      `);
+    } else if (t.type === "hardware") {
+      this.openModal(t.label, `
+        <div class="action-item"><strong>🪣 Balde para ordeñar ($5.000)</strong><button class="action-btn" onclick="Game.buyItem('balde',5000,'Balde')">Comprar</button></div>
+        <div class="action-item"><strong>🧰 Ganzúa ($6.000)</strong><button class="action-btn" onclick="Game.buyItem('ganzua',6000,'Ganzúa')">Comprar</button></div>
+        <div class="action-item"><strong>🔨 Martillo ($7.000)</strong><button class="action-btn" onclick="Game.buyItem('martillo',7000,'Martillo')">Comprar</button></div>
+        <div class="action-item"><strong>🔦 Linterna ($4.000)</strong><button class="action-btn" onclick="Game.buyItem('linterna',4000,'Linterna')">Comprar</button></div>
+        <div class="action-item"><strong>🪢 Cuerda ($3.500)</strong><button class="action-btn" onclick="Game.buyItem('cuerda',3500,'Cuerda')">Comprar</button></div>
+      `);
+    } else if (t.type === "governor") {
+      const wanted = serverNow() < (state.player.wantedUntil || 0);
+      this.openModal(t.label, `
+        <div class="action-item"><div><strong>📜 Indulto Oficial</strong><small>Quita tu nivel de buscado</small></div><button class="action-btn danger" onclick="if(state.player.money>=15000){state.player.money-=15000;state.player.wantedUntil=0;SoundFX.coin();showToast('✅ Indulto pagado, ya no te buscan');Game.saveProfile();Game.updateHUD();Game.closeModal();}else showToast('Necesitas $15.000');">${wanted ? "Pagar $15.000" : "Limpio ($15k)"}</button></div>
+        <div class="action-item"><div><strong>💵 Subsidio Ciudadano</strong><small>Ayuda del gobierno</small></div><button class="action-btn" onclick="state.player.money+=2500;SoundFX.coin();showToast('💵 +$2.500 recibidos');Game.saveProfile();Game.updateHUD();Game.closeModal();">Reclamar</button></div>
+      `);
+    } else if (t.type === "hospital") {
+      this.openModal(t.label, `
+        <div class="action-item"><div><strong>🩺 Curación Completa</strong><small>Recupera toda tu salud</small></div><button class="action-btn" onclick="if(state.player.money>=3500){state.player.money-=3500;state.player.hp=getMaxHP();SoundFX.coin();showToast('❤️ Salud al 100%');Game.saveProfile();Game.updateHUD();Game.closeModal();}else showToast('Necesitas $3.500');">Curar ($3.500)</button></div>
+        <div class="action-item"><strong>🩹 Comprar Botiquín ($8.000)</strong><button class="action-btn" onclick="Game.buyItem('botiquin',8000,'Botiquín')">Comprar</button></div>
+      `);
+    } else if (t.type === "police_station") {
+      this.openModal(t.label, `
+        <div class="action-item"><div><strong>⚖️ Pagar Fianza</strong><small>Limpia antecedentes</small></div><button class="action-btn" onclick="if(state.player.money>=10000){state.player.money-=10000;state.player.wantedUntil=0;SoundFX.coin();showToast('✅ Fianza pagada');Game.saveProfile();Game.updateHUD();Game.closeModal();}else showToast('Necesitas $10.000');">Pagar $10.000</button></div>
+      `);
+    } else if (t.type === "gym") {
+      this.runTimedAction("work", "💪 Entrenando", 3000, () => {
+        state.player.strength++; state.player.energy = Math.max(0, state.player.energy - 12);
+        SoundFX.coin(); showToast(`💪 +1 Fuerza (Total: ${state.player.strength})`);
+        this.saveProfile(); this.updateHUD();
+      });
     } else if (t.type === "workshop") {
       this.openModal(t.label, `
         <div class="action-item"><div><strong>🚗 Sedán</strong><small>$40.000</small></div><button class="action-btn" onclick="Game.buyCar(40000, 0x22c55e)">Comprar</button></div>
@@ -469,7 +528,6 @@ const Game = {
         onLose: () => { state.player.wantedUntil = serverNow() + 35000; SoundFX.alert(); showToast("🚨 ¡Alarma!"); }
       });
     } else if (t.type === "flag") { NetSync.setFlag(state.player.faction); SoundFX.coin(); showToast("🚩 ¡Bandera reclamada!"); }
-    else if (t.type === "shop") this.openModal(t.label, `<div class="action-item"><strong>🍞 Pan ($2.000)</strong><button class="action-btn" onclick="state.player.money-=2000;state.player.bag.pan++;Game.updateHUD();">Comprar</button></div><div class="action-item"><strong>💧 Agua ($1.500)</strong><button class="action-btn" onclick="state.player.money-=1500;state.player.bag.agua++;Game.updateHUD();">Comprar</button></div>`);
   },
   buyCar(price, color) {
     if (state.player.ownedCar || state.player.garagedCar) return showToast("Solo puedes tener 1 carro.");
@@ -537,7 +595,6 @@ function updateLabels() {
       if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${p.emoji || ""} ${p.label}</div>`;
     }
   });
-  // Etiquetas sobre policías
   World3D.policeBots.forEach(pb => {
     if (pb.dead) return;
     if (Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) < 28) {
@@ -545,11 +602,16 @@ function updateLabels() {
       if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${pb.label || "👮 Policía"}</div>`;
     }
   });
-  // Etiquetas sobre el ejército
   World3D.armyBots.forEach(ab => {
     if (Math.hypot(ab.mesh.position.x - state.player.x, ab.mesh.position.z - state.player.z) < 30) {
       const sp = proj(ab.mesh.position.x, 3.6, ab.mesh.position.z);
       if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${ab.label}</div>`;
+    }
+  });
+  World3D.workerBots.forEach(wb => {
+    if (Math.hypot(wb.mesh.position.x - state.player.x, wb.mesh.position.z - state.player.z) < 26) {
+      const sp = proj(wb.mesh.position.x, 3.6, wb.mesh.position.z);
+      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${wb.label}</div>`;
     }
   });
   Object.entries(state.otherPlayers).forEach(([id, op]) => {
@@ -613,6 +675,9 @@ function animate(now) {
     World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode);
   }
 
+  // Animación de obreros en las obras
+  World3D.workerBots.forEach(wb => World3D.animateHumanoid(wb.mesh, 0, dt, "work"));
+
   World3D.interpolateOtherPlayers(dt);
 
   const lerpF = Math.min(1, dt * 10);
@@ -629,11 +694,13 @@ function animate(now) {
       if (c.mesh.position.x > 122) c.mesh.position.x = -122;
       if (c.mesh.position.x < -122) c.mesh.position.x = 122;
     });
+    // Patrullas se devuelven ANTES del río en calles mochas (z = ±46)
     World3D.policeCars.forEach(pc => {
       if (pc.dead) return;
       pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * 0.8 * dt;
       pc.mesh.position.x += pc.dir * 6 * dt;
-      if (Math.abs(pc.mesh.position.x - pc.homeX) > 36) pc.dir *= -1;
+      if (pc.mesh.position.x <= pc.minX) { pc.mesh.position.x = pc.minX; pc.dir = 1; }
+      if (pc.mesh.position.x >= pc.maxX) { pc.mesh.position.x = pc.maxX; pc.dir = -1; }
       pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
     });
     World3D.cows.forEach(c => {
@@ -677,8 +744,12 @@ function animate(now) {
     });
   }
 
+  // Ejército del puente ahora patrulla y se mueve con animación
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   World3D.armyBots.forEach(a => {
+    a.mesh.position.z += a.dir * 1.4 * dt;
+    if (Math.abs(a.mesh.position.z - a.homeZ) > 2.2) a.dir *= -1;
+    World3D.animateHumanoid(a.mesh, 4.0, dt);
     if (a.faction !== state.player.faction) {
       const d = Math.hypot(state.player.x - a.mesh.position.x, state.player.z - a.mesh.position.z);
       if (d < 4.5 && state.armyHitCd <= 0) {
