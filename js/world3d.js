@@ -1,4 +1,4 @@
-/* MOTOR 3D: 6 ESPACIOS POR CUADRA, PARQUES CON MÁQUINAS, LINTERNA REAL Y CUERDA PARA VACAS */
+/* MOTOR 3D: PERROS DOMABLES, TRAZADOR LIMPIO, 6 ESPACIOS POR CUADRA Y PARQUES CON MÁQUINAS */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
@@ -226,7 +226,9 @@ window.World3D = {
     ].forEach(d => {
       const mesh = this.createAnimalMesh("dog", d.col);
       mesh.position.set(d.x, 0, d.z); this.scene.add(mesh);
-      this.streetDogs.push({ id: d.id, mesh, homeX: d.x, homeZ: d.z, dir: 1, tamed: false });
+      const dogObj = { id: d.id, mesh, homeX: d.x, homeZ: d.z, dir: 1, tamed: false };
+      this.streetDogs.push(dogObj);
+      this.places.push({ id: d.id, label: "Domar Perro (Hueso)", emoji: "🐶", type: "dog", dogRef: dogObj, x: d.x, z: d.z, radius: 4.5 });
     });
 
     [[-42, 26], [-50, 26], [-118, -32], [-126, -32]].forEach(([x, z], i) => {
@@ -349,26 +351,21 @@ window.World3D = {
     const g = new THREE.Group();
     const p = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.22, 6.8), new THREE.MeshLambertMaterial({ color: 0x22c55e }));
     p.position.y = 0.11; g.add(p);
-
     const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.8), new THREE.MeshLambertMaterial({ color: 0x78350f }));
     bench.position.set(-2.2, 0.4, 1.8); g.add(bench);
-
     const metal = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const postL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.18), metal); postL.position.set(1.2, 1.2, -1.2);
     const postR = postL.clone(); postR.position.x = 3.0;
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.0, 8), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
     bar.rotation.z = Math.PI / 2; bar.position.set(2.1, 2.2, -1.2);
     g.add(postL, postR, bar);
-
     const rack = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.6), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
     rack.position.set(2.1, 0.55, 1.5); g.add(rack);
-
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 2.0, 6), new THREE.MeshLambertMaterial({ color: 0x5c3a21 }));
     trunk.position.set(-2.8, 1.0, -1.8);
     const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2, 0), new THREE.MeshLambertMaterial({ color: 0x15803d }));
     crown.position.set(-2.8, 2.6, -1.8);
     g.add(trunk, crown);
-
     g.position.set(x, 0, z);
     this.scene.add(g);
     this.places.push({ id, label, emoji: "💪", type: "gym", x, z, radius: 5.5 });
@@ -413,7 +410,6 @@ window.World3D = {
   },
 
   buildCities() {
-    // --- CIUDAD DEL PUEBLO (Oeste) ---
     this.buildBuilding(-57, -15, "tienda_p", "Tienda Pueblo", "🏪", "shop", 0xfacc15);
     this.buildBuilding(-47, -15, "ferret_p", "Ferretería Pueblo", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(-37, -15, "taller_p", "Taller Pueblo", "🔧", "workshop", 0x334155);
@@ -441,7 +437,6 @@ window.World3D = {
 
     this.buildBuilding(-100, -108, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
 
-    // --- CIUDAD DEL ORDEN (Este) ---
     this.buildBuilding(37, -15, "tienda_o", "Supermercado Orden", "🏪", "shop", 0x3b82f6);
     this.buildBuilding(47, -15, "ferret_o", "Ferretería Orden", "🛠️", "hardware", 0xd97706);
     this.buildBuilding(57, -15, "taller_o", "Taller Orden", "🔧", "workshop", 0x334155);
@@ -588,7 +583,7 @@ window.World3D = {
     [-68, -26, 26, 68].forEach((ix, i) => {
       const m = this.createHumanoid(i < 2 ? 0xf59e0b : 0x38bdf8, i % 2 === 1, null);
       m.position.set(ix - 6, 0, -9); this.scene.add(m);
-      this.npcs.push({ mesh: m, dir: 1, baseX: ix - 6, baseZ: -9, hp: 60, dead: false, hitCd: 0 });
+      this.npcs.push({ id: `npc_${i}`, mesh: m, dir: 1, baseX: ix - 6, baseZ: -9, hp: 60, dead: false, respawnAt: 0, hitCd: 0 });
     });
   },
 
@@ -616,11 +611,11 @@ window.World3D = {
   },
 
   spawnTracer(x, z, rotY) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 16), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-    t.position.set(x + Math.sin(rotY) * 8, 1.6, z + Math.cos(rotY) * 8);
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 7), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    t.position.set(x + Math.sin(rotY) * 3.8, 1.55, z + Math.cos(rotY) * 3.8);
     t.rotation.y = rotY;
     this.scene.add(t);
-    this.tracers.push({ mesh: t, life: 0.12 });
+    this.tracers.push({ mesh: t, life: 0.08 });
   },
 
   syncOtherPlayers(data) {
