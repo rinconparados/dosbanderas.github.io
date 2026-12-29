@@ -34,7 +34,8 @@ const state = {
   playerId: null,
   activeMission: null,
   worldEvent: null,
-  gpsTarget: null, // Guía avanzada GPS { x, z, label }
+  gpsTarget: null,
+  syncedEntities: null,
   allUsers: {},
   carHitPlayerCd: 0,
   miniGame: null,
@@ -154,16 +155,43 @@ const NetSync = {
       this.listenTransfers();
       this.listenCombatHits();
       this.listenWorldEvent();
+      this.listenWorldEntities();
     } catch (err) {
       console.error("Error Firebase:", err);
     }
+  },
+
+  isHost() {
+    const ids = [state.playerId, ...Object.keys(state.otherPlayers || {})].sort();
+    return ids[0] === state.playerId;
+  },
+
+  listenWorldEntities() {
+    this.db.ref("world/entities").on("value", snap => {
+      const data = snap.val();
+      if (!data || this.isHost() || !window.World3D || !World3D.scene) return;
+      state.syncedEntities = data;
+    });
+  },
+
+  syncWorldEntities() {
+    if (!this.enabled || !this.isHost() || !window.World3D) return;
+    const round = (n) => Math.round(n * 10) / 10;
+    const payload = {
+      pc: World3D.policeCars.map(p => [round(p.mesh.position.x), round(p.mesh.position.z), round(p.mesh.rotation.y), p.dead ? 1 : 0]),
+      pb: World3D.policeBots.map(p => [round(p.mesh.position.x), round(p.mesh.position.z), round(p.mesh.rotation.y), p.dead ? 1 : 0]),
+      ab: World3D.armyBots.map(p => [round(p.mesh.position.x), round(p.mesh.position.z), round(p.mesh.rotation.y), p.dead ? 1 : 0]),
+      np: World3D.npcs.map(n => [round(n.mesh.position.x), round(n.mesh.position.z), round(n.mesh.rotation.y), n.dead ? 1 : 0]),
+      bl: World3D.bulls.map(b => [round(b.mesh.position.x), round(b.mesh.position.z), round(b.mesh.rotation.y), b.dead ? 1 : 0]),
+      dg: World3D.streetDogs.map(d => [round(d.mesh.position.x), round(d.mesh.position.z), round(d.mesh.rotation.y), d.tamed ? 1 : 0])
+    };
+    this.db.ref("world/entities").set(payload);
   },
 
   listenUsers() {
     this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
   },
 
-  // Muro: mensajes escritos duran 48h, automáticos/alertas duran 2h
   listenPosts() {
     this.db.ref("posts").limitToLast(50).on("value", snap => {
       const data = snap.val();
@@ -196,7 +224,6 @@ const NetSync = {
     if (this.enabled && key) this.db.ref("posts/" + key).remove();
   },
 
-  // Evento global del camión blindado (solo 1 persona puede cobrarlo)
   listenWorldEvent() {
     this.db.ref("world/event").on("value", snap => {
       const ev = snap.val();
@@ -212,12 +239,7 @@ const NetSync = {
 
   spawnWorldEvent() {
     if (!this.enabled) return;
-    const ev = {
-      id: "ev_" + Date.now(),
-      x: 0, z: 3.5, reward: 22000,
-      claimed: false,
-      expiresAt: Date.now() + 90000
-    };
+    const ev = { id: "ev_" + Date.now(), x: 0, z: 3.5, reward: 22000, claimed: false, expiresAt: Date.now() + 90000 };
     this.db.ref("world/event").set(ev);
   },
 
