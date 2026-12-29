@@ -1,4 +1,4 @@
-/* LÓGICA DEL JUEGO, HOST LOOP, INTERPOLACIÓN DE ENTIDADES Y RELOJ GLOBAL */
+/* LÓGICA DEL JUEGO, HOST LOOP, MINIMAPA GIRATORIO Y ETIQUETAS */
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -198,11 +198,6 @@ const PhoneUI = {
     ctx.fillStyle = "#2563eb"; ctx.fillRect(mapX(GAME_CONFIG.riverMinX), 0, mapX(GAME_CONFIG.riverMaxX) - mapX(GAME_CONFIG.riverMinX), h);
     ctx.fillStyle = "#475569"; ctx.fillRect(0, mapZ(-7), w, mapZ(7) - mapZ(-7));
     World3D.places.forEach(p => { if (p.emoji && p.type !== "house") ctx.fillText(p.emoji, mapX(p.x), mapZ(p.z)); });
-    const myHouseId = getMyOwnedHouseId();
-    if (myHouseId) {
-      const mh = World3D.places.find(p => p.id === myHouseId);
-      if (mh) { ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(mapX(mh.x), mapZ(mh.z), 6, 0, Math.PI * 2); ctx.fill(); }
-    }
     if (state.gpsTarget) {
       ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath();
       ctx.moveTo(mapX(state.player.x), mapZ(state.player.z));
@@ -216,6 +211,44 @@ const PhoneUI = {
     ctx.fillStyle = "#22c55e"; ctx.beginPath(); ctx.arc(mapX(state.player.x), mapZ(state.player.z), 5, 0, Math.PI * 2); ctx.fill();
   }
 };
+
+function drawMiniMap() {
+  const c = document.getElementById("minimap-canvas");
+  if (!c) return;
+  const ctx = c.getContext("2d");
+  const w = c.width, h = c.height, cx = w / 2, cy = h / 2;
+  const scale = 1.6;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.fillStyle = "#166534";
+  ctx.fillRect(0, 0, w, h);
+  ctx.translate(cx, cy);
+  // Gira el mapa según hacia dónde mira el jugador
+  ctx.rotate(state.player.rotY - Math.PI);
+  const toX = (wx) => (wx - state.player.x) * scale;
+  const toY = (wz) => (wz - state.player.z) * scale;
+  // Río
+  ctx.fillStyle = "#0ea5e9";
+  ctx.fillRect(toX(GAME_CONFIG.riverMinX), -300, (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, 600);
+  // Calles principales
+  ctx.fillStyle = "#334155";
+  [-92, -46, 0, 46, 92].forEach(z => ctx.fillRect(-300, toY(z - 5), 600, 10 * scale));
+  [-110, -68, -26, 26, 68, 110].forEach(x => ctx.fillRect(toX(x - 4.5), -300, 9 * scale, 600));
+  // Otros jugadores
+  Object.values(state.otherPlayers).forEach(op => {
+    ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
+    ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 4, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.restore();
+  // Flecha verde fija mirando hacia adelante
+  ctx.fillStyle = "#22c55e";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 8);
+  ctx.lineTo(cx - 5, cy + 6);
+  ctx.lineTo(cx + 5, cy + 6);
+  ctx.closePath();
+  ctx.fill();
+}
 
 const Game = {
   lastSave: 0, lastNet: 0, lastHostPush: 0,
@@ -261,7 +294,7 @@ const Game = {
     if (state.busyAction) return;
     state.busyAction = type;
     if (type === "fish" && World3D.fishingRodGroup) World3D.fishingRodGroup.visible = true;
-    if ((type === "work" || type === "farm") && World3D.workSackMesh) World3D.workSackMesh.visible = true;
+    if (type === "work" && World3D.workSackMesh) World3D.workSackMesh.visible = true;
     const wrap = document.getElementById("action-bar-wrap"), fill = document.getElementById("action-bar-fill"), lbl = document.getElementById("action-bar-label");
     wrap.classList.remove("hidden");
     const start = Date.now();
@@ -504,6 +537,21 @@ function updateLabels() {
       if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${p.emoji || ""} ${p.label}</div>`;
     }
   });
+  // Etiquetas sobre policías
+  World3D.policeBots.forEach(pb => {
+    if (pb.dead) return;
+    if (Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) < 28) {
+      const sp = proj(pb.mesh.position.x, 3.6, pb.mesh.position.z);
+      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${pb.label || "👮 Policía"}</div>`;
+    }
+  });
+  // Etiquetas sobre el ejército
+  World3D.armyBots.forEach(ab => {
+    if (Math.hypot(ab.mesh.position.x - state.player.x, ab.mesh.position.z - state.player.z) < 30) {
+      const sp = proj(ab.mesh.position.x, 3.6, ab.mesh.position.z);
+      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${ab.label}</div>`;
+    }
+  });
   Object.entries(state.otherPlayers).forEach(([id, op]) => {
     const m = World3D.otherMeshes[id];
     const ox = m ? m.position.x : op.x, oz = m ? m.position.z : op.z;
@@ -528,7 +576,6 @@ function animate(now) {
   const target = state.inVehicle ? state.inVehicle.mesh : World3D.playerMesh;
   if (!World3D.renderer || !target) return;
 
-  // Reloj global sincronizado: Día/Noche y Semáforos exactos para todos con 0 de red
   const sNow = serverNow();
   state.dayTime = ((sNow / 1000) * 0.0018) % 1;
   const nightAmt = Math.max(0, Math.min(1, Math.sin((state.dayTime - 0.72) * Math.PI * 2) * 0.5 + 0.5));
@@ -546,7 +593,6 @@ function animate(now) {
     tl.greenMat.color.setHex(horizRed ? 0x14532d : 0x22c55e);
   });
 
-  // Movimiento local
   const inputMag = Math.hypot(joy.x, joy.y);
   let moveSpeed = 0;
   if (inputMag > 0.08 && !state.busyAction) {
@@ -562,16 +608,17 @@ function animate(now) {
   target.position.set(state.player.x, 0, state.player.z);
   target.rotation.y = state.inVehicle ? state.player.rotY - Math.PI / 2 : state.player.rotY;
   World3D.playerMesh.visible = !state.inVehicle;
-  if (!state.inVehicle) World3D.animateHumanoid(World3D.playerMesh, (state.busyAction === "work" || state.busyAction === "farm") ? 8 : moveSpeed, dt);
+  if (!state.inVehicle) {
+    const mode = state.busyAction === "farm" ? "farm" : state.busyAction === "work" ? "work" : null;
+    World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode);
+  }
 
-  // Interpolación suave de otros jugadores
   World3D.interpolateOtherPlayers(dt);
 
   const lerpF = Math.min(1, dt * 10);
   const re = state.remoteEntities;
 
   if (state.isHost) {
-    // EL HOST mueve carros NPC, patrullas, vacas y perros
     World3D.traffic.forEach(c => {
       if (c.parked || c.driver) return;
       const stopAtLight = horizRed && World3D.trafficLights.some(tl => {
@@ -599,7 +646,6 @@ function animate(now) {
       NetSync.pushEntities();
     }
   } else {
-    // CLIENTES interpolan suavemente las entidades recibidas del Host
     World3D.traffic.forEach(c => {
       if (state.inVehicle?.id === c.id) return;
       const d = re.cars?.[c.id];
@@ -631,7 +677,6 @@ function animate(now) {
     });
   }
 
-  // Ejército del puente
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   World3D.armyBots.forEach(a => {
     if (a.faction !== state.player.faction) {
@@ -644,13 +689,11 @@ function animate(now) {
     }
   });
 
-  // Cámara
   const camDist = state.camMode === 1 ? 26 : state.camMode === 2 ? 7 : 13;
   const camH = state.camMode === 1 ? 28 : state.camMode === 2 ? 4.5 : 7.5;
   World3D.camera.position.set(state.player.x + Math.sin(World3D.camYawOffset) * camDist, camH, state.player.z + Math.cos(World3D.camYawOffset) * camDist);
   World3D.camera.lookAt(state.player.x, 1.8, state.player.z);
 
-  // Interacción cercana
   let found = null;
   if (state.worldEvent && Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z) < 6) found = { type: "event_crate", label: "Abrir Camión Blindado ($35k)" };
   if (!found) for (const p of World3D.places) if (Math.hypot(p.x - state.player.x, p.z - state.player.z) < p.radius) { found = p; break; }
@@ -659,7 +702,6 @@ function animate(now) {
   const ib = document.getElementById("interact-btn");
   if (found && !state.busyAction) { document.getElementById("interact-text").textContent = found.label; ib.classList.remove("hidden"); } else ib.classList.add("hidden");
 
-  // Envío rápido de posición (cada 100 ms solo si cambió)
   if (now - Game.lastNet > GAME_CONFIG.netPlayerMs) {
     Game.lastNet = now;
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
@@ -670,6 +712,7 @@ function animate(now) {
   }
   if (now - Game.lastSave > 10000) { Game.lastSave = now; Game.saveProfile(); }
 
+  drawMiniMap();
   updateLabels();
   World3D.renderer.render(World3D.scene, World3D.camera);
 }
