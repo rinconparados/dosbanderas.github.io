@@ -1,15 +1,17 @@
-/* MOTOR 3D: MAPA 400x400, 6 LOTES POR CUADRA, BOSQUE INSTANCEDMESH, TODOS LOS CRUCES Y TAXIS */
+/* MOTOR 3D: MAPA 400x400, GOBIERNO EN CALLE DEL PUENTE, 6 ESCONDITES, LLUVIA, PARLANTE EN HOMBRO Y SEMÁFOROS DOBLES */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
   colliders: [], places: [], traffic: [], policeCars: [], npcs: [], policeBots: [],
   armyBots: [], workerBots: [], trafficLights: [],
   trafficMats: { red: null, green: null },
+  hidingSpots: [],
+  rainSystem: null,
   streetDogs: [], petDogMesh: null, petDogAttackCd: 0, otherDogMeshes: {},
   streetLights: [], windowLights: [],
   cows: [], bulls: [], forestAnimals: [], tracers: [],
   houseMeshes: {}, playerMesh: null, otherMeshes: {}, otherTargets: {},
-  fishingRodGroup: null, workSackMesh: null, knifeMesh: null, pistolMesh: null,
+  fishingRodGroup: null, workSackMesh: null, knifeMesh: null, pistolMesh: null, speakerMesh: null,
   flashlight: null, flashlightTarget: null,
   eventCrateMesh: null,
 
@@ -37,6 +39,8 @@ window.World3D = {
     this.buildRoadMarkingsAndLights();
     this.buildEnvironment();
     this.buildForestBorders();
+    this.buildHidingSpots();
+    this.buildRainSystem();
     this.buildCities();
     this.buildTraffic();
     this.buildPoliceCars();
@@ -64,7 +68,7 @@ window.World3D = {
   },
 
   buildTerrain() {
-    const H = GAME_CONFIG.worldHalf; // 200
+    const H = GAME_CONFIG.worldHalf;
     const west = new THREE.Mesh(new THREE.BoxGeometry(H - 12, 1, H * 2), new THREE.MeshLambertMaterial({ color: 0x65a30d }));
     west.position.set(-(H + 12) / 2, -0.5, 0);
     this.scene.add(west);
@@ -146,14 +150,13 @@ window.World3D = {
     });
   },
 
-  /* Semáforos y pasos peatonales en TODOS los cruces usando materiales compartidos (muy optimizado) */
+  /* Semáforos en ambas calles mirando para ambos lados de donde vienen los carros */
   buildRoadMarkingsAndLights() {
     const dashMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const boxMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
 
-    // Materiales compartidos para TODOS los semáforos del mapa
     this.trafficMats.red = new THREE.MeshBasicMaterial({ color: 0xef4444 });
     this.trafficMats.green = new THREE.MeshBasicMaterial({ color: 0x166534 });
 
@@ -165,8 +168,8 @@ window.World3D = {
     }
 
     const postGeo = new THREE.CylinderGeometry(0.14, 0.16, 5.2, 6);
-    const boxGeo = new THREE.BoxGeometry(0.6, 1.6, 0.6);
-    const bulbGeo = new THREE.SphereGeometry(0.22, 6, 6);
+    const boxGeo = new THREE.BoxGeometry(0.55, 1.5, 0.55);
+    const bulbGeo = new THREE.SphereGeometry(0.2, 6, 6);
     const zebraGeo = new THREE.BoxGeometry(2.4, 0.17, 0.9);
 
     const xs = [-152, -110, -68, -26, 26, 68, 110, 152];
@@ -174,7 +177,6 @@ window.World3D = {
 
     zs.forEach(iz => {
       xs.forEach(ix => {
-        // Pasos peatonales (cebra) a cada lado del cruce
         const zSpan = iz === 0 ? 5.5 : 3.6;
         for (let oz = -zSpan; oz <= zSpan; oz += 2.2) {
           const sL = new THREE.Mesh(zebraGeo, whiteMat);
@@ -184,16 +186,19 @@ window.World3D = {
           this.scene.add(sL, sR);
         }
 
-        // Poste de semáforo en la esquina
-        const post = new THREE.Mesh(postGeo, postMat);
-        post.position.set(ix + 5.8, 2.6, iz - (iz === 0 ? 8.2 : 6.0));
-        const box = new THREE.Mesh(boxGeo, boxMat);
-        box.position.set(ix + 5.8, 5.0, iz - (iz === 0 ? 8.2 : 6.0));
-        const rLight = new THREE.Mesh(bulbGeo, this.trafficMats.red);
-        rLight.position.set(ix + 5.8, 5.4, iz - (iz === 0 ? 7.88 : 5.68));
-        const gLight = new THREE.Mesh(bulbGeo, this.trafficMats.green);
-        gLight.position.set(ix + 5.8, 4.6, iz - (iz === 0 ? 7.88 : 5.68));
-        this.scene.add(post, box, rLight, gLight);
+        // Doble semáforo: uno para cada sentido mirando hacia donde vienen los carros
+        const pz = iz === 0 ? 8.2 : 6.0;
+        [[ix + 5.8, -pz, 1], [ix - 5.8, pz, -1]].forEach(([sx, sz, faceDir]) => {
+          const post = new THREE.Mesh(postGeo, postMat);
+          post.position.set(sx, 2.6, sz);
+          const box = new THREE.Mesh(boxGeo, boxMat);
+          box.position.set(sx, 5.0, sz);
+          const rLight = new THREE.Mesh(bulbGeo, this.trafficMats.red);
+          rLight.position.set(sx + faceDir * 0.28, 5.35, sz);
+          const gLight = new THREE.Mesh(bulbGeo, this.trafficMats.green);
+          gLight.position.set(sx + faceDir * 0.28, 4.65, sz);
+          this.scene.add(post, box, rLight, gLight);
+        });
 
         this.trafficLights.push({ x: ix, z: iz });
       });
@@ -273,6 +278,46 @@ window.World3D = {
     this.scene.add(trunks, crowns);
   },
 
+  /* 6 círculos negros en el bosque (3 en Pueblo, 3 en Orden) */
+  buildHidingSpots() {
+    const coords = [
+      { id: "hide_0", x: -176, z: 0 },
+      { id: "hide_1", x: -90, z: -170 },
+      { id: "hide_2", x: -90, z: 170 },
+      { id: "hide_3", x: 176, z: 0 },
+      { id: "hide_4", x: 90, z: -170 },
+      { id: "hide_5", x: 90, z: 170 }
+    ];
+    const geo = new THREE.CircleGeometry(3.2, 20);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false });
+    coords.forEach(c => {
+      const m = new THREE.Mesh(geo, mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(c.x, 0.08, c.z);
+      this.scene.add(m);
+      const spot = { id: c.id, x: c.x, z: c.z, mesh: m };
+      this.hidingSpots.push(spot);
+      this.places.push({ id: c.id, label: "Esconderse (nadie te ve)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 4.5 });
+    });
+  },
+
+  /* Sistema ligero de lluvia */
+  buildRainSystem() {
+    const count = 450;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 90;
+      positions[i * 3 + 1] = Math.random() * 28;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xbae6fd, size: 0.35, transparent: true, opacity: 0.65 });
+    this.rainSystem = new THREE.Points(geo, mat);
+    this.rainSystem.visible = false;
+    this.scene.add(this.rainSystem);
+  },
+
   buildBlock6(cx, cz, prefix, slots) {
     const offsets = [
       [-11, -8.5], [0, -8.5], [11, -8.5],
@@ -294,22 +339,24 @@ window.World3D = {
   },
 
   buildCities() {
-    this.buildBlock6(-47, -23, "p_cn", [
-      { kind: "building", id: "tienda_p", label: "Tienda Pueblo", emoji: "🏪", type: "shop", color: 0xfacc15 },
-      { kind: "building", id: "ferret_p", label: "Ferretería Pueblo", emoji: "🛠️", type: "hardware", color: 0xd97706 },
-      { kind: "building", id: "taller_p", label: "Taller Pueblo", emoji: "🔧", type: "workshop", color: 0x334155 },
-      { kind: "empty_lot", label: "Lote Central", price: 75000 },
-      { kind: "bot_work", label: "Obra Central", price: 85000 },
-      { kind: "built_house", label: "Casa Central", price: 98000 }
-    ]);
-
-    this.buildBlock6(-47, -69, "p_gov", [
+    // PUEBLO: Edificios de Gobierno FRENTE a la calle del puente (-47, -23)
+    this.buildBlock6(-47, -23, "p_gov", [
       { kind: "building", id: "gov_p", label: "Gobernación Pueblo", emoji: "🏛️", type: "governor", color: 0x854d0e },
       { kind: "building", id: "pol_p", label: "Estación Policía Pueblo", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
       { kind: "building", id: "hosp_p", label: "Hospital Pueblo", emoji: "🏥", type: "hospital", color: 0xf8fafc },
       { kind: "empty_lot", label: "Lote Gobierno", price: 80000 },
       { kind: "bot_work", label: "Obra Gobierno", price: 90000 },
       { kind: "built_house", label: "Casa Gobierno", price: 105000 }
+    ]);
+
+    // PUEBLO: Atrás (-47, -69) pasan Tienda, Ferretería y Taller + lotes/casas
+    this.buildBlock6(-47, -69, "p_cn", [
+      { kind: "building", id: "tienda_p", label: "Tienda Pueblo", emoji: "🏪", type: "shop", color: 0xfacc15 },
+      { kind: "building", id: "ferret_p", label: "Ferretería Pueblo", emoji: "🛠️", type: "hardware", color: 0xd97706 },
+      { kind: "building", id: "taller_p", label: "Taller Pueblo", emoji: "🔧", type: "workshop", color: 0x334155 },
+      { kind: "empty_lot", label: "Lote Central", price: 75000 },
+      { kind: "bot_work", label: "Obra Central", price: 85000 },
+      { kind: "built_house", label: "Casa Central", price: 98000 }
     ]);
 
     this.buildBlock6(-89, 69, "p_pk", [
@@ -350,22 +397,24 @@ window.World3D = {
       ]);
     });
 
-    this.buildBlock6(47, -23, "o_cn", [
-      { kind: "building", id: "tienda_o", label: "Supermercado Orden", emoji: "🏪", type: "shop", color: 0x3b82f6 },
-      { kind: "building", id: "ferret_o", label: "Ferretería Orden", emoji: "🛠️", type: "hardware", color: 0xd97706 },
-      { kind: "building", id: "taller_o", label: "Taller Orden", emoji: "🔧", type: "workshop", color: 0x334155 },
-      { kind: "empty_lot", label: "Lote Central", price: 95000 },
-      { kind: "bot_work", label: "Obra Central", price: 110000 },
-      { kind: "built_house", label: "Casa Central", price: 125000 }
-    ]);
-
-    this.buildBlock6(47, -69, "o_gov", [
+    // ORDEN: Edificios de Gobierno FRENTE a la calle del puente (47, -23)
+    this.buildBlock6(47, -23, "o_gov", [
       { kind: "building", id: "gov_o", label: "Gobernación Orden", emoji: "🏛️", type: "governor", color: 0x1e3a8a },
       { kind: "building", id: "pol_o", label: "Estación Policía Orden", emoji: "🚔", type: "police_station", color: 0x1e3a8a },
       { kind: "building", id: "hosp_o", label: "Clínica Central", emoji: "🏥", type: "hospital", color: 0xf8fafc },
       { kind: "empty_lot", label: "Lote Gobierno", price: 95000 },
       { kind: "bot_work", label: "Obra Gobierno", price: 110000 },
       { kind: "built_house", label: "Casa Gobierno", price: 125000 }
+    ]);
+
+    // ORDEN: Atrás (47, -69) pasan Supermercado, Ferretería y Taller + lotes/casas
+    this.buildBlock6(47, -69, "o_cn", [
+      { kind: "building", id: "tienda_o", label: "Supermercado Orden", emoji: "🏪", type: "shop", color: 0x3b82f6 },
+      { kind: "building", id: "ferret_o", label: "Ferretería Orden", emoji: "🛠️", type: "hardware", color: 0xd97706 },
+      { kind: "building", id: "taller_o", label: "Taller Orden", emoji: "🔧", type: "workshop", color: 0x334155 },
+      { kind: "empty_lot", label: "Lote Central", price: 95000 },
+      { kind: "bot_work", label: "Obra Central", price: 110000 },
+      { kind: "built_house", label: "Casa Central", price: 125000 }
     ]);
 
     this.buildBlock6(89, 69, "o_pk", [
@@ -532,6 +581,18 @@ window.World3D = {
     sack.position.set(0.38, 2.35, -0.05); sack.visible = false;
     this.workSackMesh = sack; this.playerMesh.add(sack);
 
+    // Parlante en el hombro izquierdo
+    const speaker = new THREE.Group();
+    const spBody = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.95), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    const spCone = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 10), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    spCone.rotation.z = Math.PI / 2; spCone.position.set(-0.23, 0, 0.22);
+    const spCone2 = spCone.clone(); spCone2.position.z = -0.22;
+    speaker.add(spBody, spCone, spCone2);
+    speaker.position.set(-0.55, 2.45, 0.05);
+    speaker.visible = false;
+    this.speakerMesh = speaker;
+    this.playerMesh.add(speaker);
+
     const knife = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.75), new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
     knife.position.set(0.62, 1.55, 0.55); knife.visible = false;
     this.knifeMesh = knife; this.playerMesh.add(knife);
@@ -547,6 +608,16 @@ window.World3D = {
     this.playerMesh.add(this.flashlight);
     this.playerMesh.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
+  },
+
+  setHumanoidOpacity(mesh, op) {
+    if (!mesh) return;
+    mesh.traverse(ch => {
+      if (ch.isMesh && ch.material) {
+        ch.material.transparent = op < 0.99;
+        ch.material.opacity = op;
+      }
+    });
   },
 
   restoreGaragedCar() {
@@ -719,7 +790,7 @@ window.World3D = {
     return g;
   },
 
-  animateHumanoid(mesh, speed, dt, actionMode = null) {
+  animateHumanoid(mesh, speed, dt, actionMode = null, carryingSpeaker = false) {
     if (!mesh || !mesh.userData) return;
     const { armL, armR, legL, legR } = mesh.userData;
     mesh.userData.walkPhase = (mesh.userData.walkPhase || 0) + dt * (actionMode ? 8.5 : (speed > 10 ? 7.5 : 4.8));
@@ -744,10 +815,12 @@ window.World3D = {
       mesh.position.y = 0;
       if (speed > 0.3) {
         const a = s * 0.32;
-        armL.rotation.x = a * 0.85; armR.rotation.x = -a * 0.85;
+        armL.rotation.x = carryingSpeaker ? -2.35 : a * 0.85;
+        armR.rotation.x = -a * 0.85;
         legL.rotation.x = -a; legR.rotation.x = a;
       } else {
-        armL.rotation.x *= 0.82; armR.rotation.x *= 0.82;
+        armL.rotation.x = carryingSpeaker ? -2.35 : armL.rotation.x * 0.82;
+        armR.rotation.x *= 0.82;
         legL.rotation.x *= 0.82; legR.rotation.x *= 0.82;
       }
     }
@@ -813,16 +886,17 @@ window.World3D = {
     return car;
   },
 
+  /* Tráfico distribuido uniformemente para no ir pegados */
   buildTraffic() {
     [
-      { id: "car_0", x: -125, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
-      { id: "car_1", x: 125, dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false },
-      { id: "car_2", x: -55, dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_3", x: 65, dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_4", x: -10, dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
-      { id: "car_5", x: 95, dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
-      { id: "car_6", x: -95, dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false },
-      { id: "car_7", x: 25, dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false }
+      { id: "car_0", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
+      { id: "car_1", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
+      { id: "car_2", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
+      { id: "car_3", x: 85,   dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false },
+      { id: "car_4", x: 140,  dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false },
+      { id: "car_5", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
+      { id: "car_6", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
+      { id: "car_7", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false }
     ].forEach(c => {
       const mesh = this.createCarMesh(c.color, false, false, c.isTaxi);
       mesh.position.set(c.x, 0, c.z);
@@ -838,10 +912,10 @@ window.World3D = {
 
   buildPoliceCars() {
     [
-      { id: "pcar_0", x: -95, z: -46, dir: 1, minX: -148, maxX: -22, homeZ: -46 },
-      { id: "pcar_1", x: 95, z: -46, dir: -1, minX: 22, maxX: 148, homeZ: -46 },
-      { id: "pcar_2", x: -85, z: 46, dir: -1, minX: -148, maxX: -22, homeZ: 46 },
-      { id: "pcar_3", x: 85, z: 46, dir: 1, minX: 22, maxX: 148, homeZ: 46 }
+      { id: "pcar_0", x: -95, z: -46, dir: 1, minX: -148, maxX: -22, homeZ: -46, city: "pueblo" },
+      { id: "pcar_1", x: 95, z: -46, dir: -1, minX: 22, maxX: 148, homeZ: -46, city: "orden" },
+      { id: "pcar_2", x: -85, z: 46, dir: -1, minX: -148, maxX: -22, homeZ: 46, city: "pueblo" },
+      { id: "pcar_3", x: 85, z: 46, dir: 1, minX: 22, maxX: 148, homeZ: 46, city: "orden" }
     ].forEach(p => {
       const mesh = this.createCarMesh(0x0f172a, false, true, false);
       mesh.position.set(p.x, 0, p.z);
@@ -849,7 +923,7 @@ window.World3D = {
       this.scene.add(mesh);
       this.policeCars.push({
         id: p.id, mesh, dir: p.dir, minX: p.minX, maxX: p.maxX, homeZ: p.homeZ,
-        hitCd: 0, hp: 350, dead: false, respawnAt: 0, officerOut: false
+        city: p.city, hitCd: 0, hp: 350, dead: false, respawnAt: 0, officerOut: false
       });
     });
   },
@@ -864,11 +938,14 @@ window.World3D = {
   },
 
   buildPoliceBots() {
-    [[-46, 8], [-86, -12], [46, -8], [86, -12]].forEach(([x, z], i) => {
+    [
+      [-46, 8, "pueblo"], [-86, -12, "pueblo"],
+      [46, -8, "orden"], [86, -12, "orden"]
+    ].forEach(([x, z, city], i) => {
       const m = this.createHumanoid(0x1e3a8a, false, 0x0f172a);
       m.position.set(x, 0, z);
       this.scene.add(m);
-      this.policeBots.push({ id: `pbot_${i}`, label: "👮 Policía", mesh: m, homeX: x, homeZ: z, hitCd: 0, hp: 220, dead: false, respawnAt: 0 });
+      this.policeBots.push({ id: `pbot_${i}`, label: "👮 Policía", city, mesh: m, homeX: x, homeZ: z, hitCd: 0, hp: 220, dead: false, respawnAt: 0 });
     });
   },
 
@@ -933,7 +1010,8 @@ window.World3D = {
       m.position.z += (p.z - m.position.z) * factor;
       m.rotation.y = p.rotY || 0;
       m.visible = !p.carId;
-      this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt);
+      this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
+      this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk);
 
       const dm = this.otherDogMeshes[id];
       if (dm) {
