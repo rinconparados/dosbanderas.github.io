@@ -1,7 +1,8 @@
 /* =========================================================
    DOS BANDERAS — VERSIÓN ACTUALIZADA:
-   PIES NATURALES, 3 PATRULLAS MÁS LENTAS, POLICÍAS CON MÁS VIDA,
-   CAPTURA A LOS 3 GOLPES (QUITA ARMAS + 10% DINERO),
+   PIES INDIVIDUALES NATURALES, VACAS VISIBLES,
+   8 GOLPES PARA CÁRCEL (SE REINICIAN TRAS 30s),
+   3 PATRULLAS MÁS LENTAS, POLICÍAS CON MÁS VIDA,
    TOROS SOLO ATACAN AL ORDEÑAR O SI LES PEGAN
    ========================================================= */
 
@@ -46,6 +47,7 @@ const state = {
   carHitPlayerCd: 0,
   miniGame: null,
   copHits: 0,
+  lastCopHitAt: 0,
   bullsAngryUntil: 0,
   player: {
     user: "",
@@ -433,6 +435,7 @@ const AuthUI = {
     };
     state.player.hp = Math.max(35, state.player.hp || getMaxHP());
     state.copHits = 0;
+    state.lastCopHitAt = 0;
     if (state.player.level >= 10) state.player.verified = true;
     state.playerId = "u_" + state.player.user;
     state.started = true;
@@ -666,7 +669,7 @@ const PhoneUI = {
         <div class="action-item"><div><strong>🌾 Cosecha (${b.cosecha || 0})</strong><small>+35 Hambre / vender</small></div><button class="action-btn" onclick="PhoneUI.useItem('cosecha')">Comer</button></div>
         <div class="action-item"><div><strong>🩹 Botiquín (${b.botiquin || 0})</strong><small>+60 Vida</small></div><button class="action-btn" onclick="PhoneUI.useItem('botiquin')">Usar</button></div>
         <div class="action-item"><div><strong>🦴 Hueso (${b.hueso || 0})</strong><small>Para domar perros callejeros</small></div></div>
-        <div class="action-item"><div><strong>🪣 Balde (${b.balde || 0})</strong><small>Para ordeñar vacas en la Finca</small></div></div>
+        <div class="action-item"><div><strong>🪣 Balde (${b.balde || 0})</strong><small>Para ordeñar vacas</small></div></div>
         <div class="action-item"><div><strong>🧰 Ganzúa (${b.ganzua || 0})</strong><small>Abrir carros</small></div></div>
         <div class="action-item"><div><strong>🛠️ Herramientas</strong><small>Cuerda: ${b.cuerda||0} · Linterna: ${b.linterna||0} · Martillo: ${b.martillo||0} · Clavos: ${b.clavos||0}</small></div></div>
         ${b.cuchillo > 0 ? `<div class="action-item"><div><strong>🔪 Cuchillo</strong><small>Daño: ${15 + Math.floor(state.player.strength * 0.8)}</small></div><button class="action-btn dark" onclick="PhoneUI.equipWeapon('cuchillo')">${state.player.equippedWeapon === "cuchillo" ? "Guardar" : "Equipar"}</button></div>` : ""}
@@ -730,7 +733,7 @@ window.World3D = {
   streetDogs: [], petDogMesh: null, petDogAttackCd: 0,
   streetLights: [], windowLights: [],
   cows: [], bulls: [], fleeingBots: [], tracers: [],
-  houseMeshes: {}, playerMesh: null, otherMeshes: {}, walkPhase: 0,
+  houseMeshes: {}, playerMesh: null, otherMeshes: {},
   fishingRodGroup: null, workSackMesh: null, knifeMesh: null, pistolMesh: null, missionMarker: null, eventCrateMesh: null,
 
   init() {
@@ -781,7 +784,6 @@ window.World3D = {
   },
 
   buildEnvironment() {
-    // --- POSTES DE LUZ ---
     const poleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const armMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
     const bulbGeo = new THREE.BoxGeometry(0.75, 0.28, 0.75);
@@ -820,7 +822,6 @@ window.World3D = {
       addStreetLight(x, 50, -1);
     });
 
-    // --- ÁRBOLES ---
     const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
     const leafDark = new THREE.MeshLambertMaterial({ color: 0x15803d });
     const leafLight = new THREE.MeshLambertMaterial({ color: 0x22c55e });
@@ -862,8 +863,21 @@ window.World3D = {
     } else if (type === "cow" || type === "bull") {
       const body = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.15, 2.3), mat); body.position.y = 1.15;
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.8, 0.9), mat); head.position.set(0, 1.5, 1.35);
-      const hornMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+      // Patas para que las vacas/toros se vean bien
+      const legGeo = new THREE.BoxGeometry(0.28, 0.85, 0.28);
+      const legMat = new THREE.MeshLambertMaterial({ color: type === "cow" ? 0x1f2937 : 0x090d16 });
+      [[-0.45, 0.75], [0.45, 0.75], [-0.45, -0.75], [0.45, -0.75]].forEach(([lx, lz]) => {
+        const leg = new THREE.Mesh(legGeo, legMat); leg.position.set(lx, 0.42, lz); g.add(leg);
+      });
+      if (type === "cow") {
+        // Manchas negras de vaca
+        const spotMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+        const s1 = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.5, 0.65), spotMat); s1.position.set(0, 1.25, -0.35);
+        const s2 = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.4, 0.55), spotMat); s2.position.set(0, 1.0, 0.65);
+        g.add(s1, s2);
+      }
       if (type === "bull") {
+        const hornMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
         const hL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.45, 0.14), hornMat); hL.position.set(-0.4, 1.95, 1.4); hL.rotation.z = 0.5;
         const hR = hL.clone(); hR.position.x = 0.4; hR.rotation.z = -0.5;
         g.add(hL, hR);
@@ -887,16 +901,21 @@ window.World3D = {
       this.streetDogs.push({ mesh, homeX: d.x, homeZ: d.z, dir: 1, tamed: false });
     });
 
-    // Finca pública con vacas visibles
+    // Finca pública + vacas visibles cerca del centro para encontrarlas fácil
     const farmFence = new THREE.Mesh(new THREE.BoxGeometry(24, 0.25, 20), new THREE.MeshLambertMaterial({ color: 0x3f6212 }));
     farmFence.position.set(-96, 0.12, 34);
     this.scene.add(farmFence);
-    [[-101, 30], [-91, 30], [-101, 38], [-91, 38]].forEach(([x, z]) => {
+
+    const cowPositions = [
+      [-42, 26], [-49, 26], // Vacas visibles cerca del taller/pueblo
+      [-101, 30], [-91, 30], [-101, 38], [-91, 38] // Finca Pública
+    ];
+    cowPositions.forEach(([x, z]) => {
       const mesh = this.createAnimalMesh("cow", 0xf8fafc);
       mesh.position.set(x, 0, z);
       this.scene.add(mesh);
       this.cows.push({ mesh, homeX: x, homeZ: z, dir: 1, cooldown: 0 });
-      this.places.push({ id: `cow_${x}_${z}`, label: "Ordeñar Vaca (Balde)", emoji: "🐄", type: "cow", x, z, radius: 4.5 });
+      this.places.push({ id: `cow_${x}_${z}`, label: "Ordeñar Vaca (Balde)", emoji: "🐄", type: "cow", x, z, radius: 5.0 });
     });
     this.places.push({ id: "finca_publica", label: "Finca Pública (Ordeñar)", emoji: "🏡", type: "finca_info", x: -96, z: 22, radius: 6 });
 
@@ -1207,7 +1226,7 @@ window.World3D = {
     const legL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants); legL.position.set(-0.22, 0.58, 0);
     const legR = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.05, 0.32), pants); legR.position.set(0.22, 0.58, 0);
     g.add(armL, armR, legL, legR);
-    g.userData = { armL, armR, legL, legR };
+    g.userData = { armL, armR, legL, legR, walkPhase: Math.random() * Math.PI * 2 };
     return g;
   },
 
@@ -1215,10 +1234,10 @@ window.World3D = {
     if (!mesh || !mesh.userData) return;
     const { armL, armR, legL, legR } = mesh.userData;
     if (speed > 0.3) {
-      // Movimiento de pies y brazos más natural y controlado
-      this.walkPhase += dt * (speed > 10 ? 7.5 : 5.0);
-      const s = Math.sin(this.walkPhase) * 0.28;
-      armL.rotation.x = s * 0.85; armR.rotation.x = -s * 0.85;
+      // Fase propia por personaje: caminado natural y sin acelerarse
+      mesh.userData.walkPhase = (mesh.userData.walkPhase || 0) + dt * (speed > 10 ? 7.0 : 4.5);
+      const s = Math.sin(mesh.userData.walkPhase) * 0.28;
+      armL.rotation.x = s * 0.8; armR.rotation.x = -s * 0.8;
       legL.rotation.x = -s; legR.rotation.x = s;
     } else {
       armL.rotation.x *= 0.82; armR.rotation.x *= 0.82;
@@ -1300,7 +1319,6 @@ window.World3D = {
   },
 
   buildPoliceCars() {
-    // Reducido a 3 patrullas, con más vida (350 HP)
     [
       { x: -75, z: -46, dir: 1, homeX: -75, homeZ: -46 },
       { x: 75, z: -46, dir: -1, homeX: 75, homeZ: -46 },
@@ -1345,7 +1363,6 @@ window.World3D = {
   },
 
   buildPoliceBots() {
-    // Más vida para policías a pie (220 HP)
     [
       [-46, 8], [-16, -8], [-86, -12], [-96, -8],
       [46, -8], [16, 8], [86, -12], [96, -8]
@@ -1506,7 +1523,6 @@ const Game = {
       }
     });
 
-    // Si le pegas a un toro, los toros se enfurecen
     World3D.bulls.forEach(b => {
       if (!b.dead && Math.hypot(b.mesh.position.x - state.player.x, b.mesh.position.z - state.player.z) <= range) {
         b.hp -= dmg; hitSomething = true;
@@ -1521,7 +1537,6 @@ const Game = {
       }
     });
 
-    // Si le pegas a una vaca, los toros se enfurecen
     World3D.cows.forEach(c => {
       if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) <= range) {
         hitSomething = true;
@@ -1548,12 +1563,18 @@ const Game = {
   },
 
   registerPoliceHit(dmg, msg) {
+    const now = Date.now();
+    // Si han pasado 30 segundos desde el último golpe policial, se reinicia el contador
+    if (now - (state.lastCopHitAt || 0) > 30000) {
+      state.copHits = 0;
+    }
+    state.lastCopHitAt = now;
     state.copHits = (state.copHits || 0) + 1;
     state.player.hp = Math.max(0, state.player.hp - dmg);
     state.shakeTime = 0.22;
     SoundFX.hit();
-    showToast(`${msg} (Golpe ${state.copHits}/3)`);
-    if (state.copHits >= 3 || state.player.hp <= 0) {
+    showToast(`${msg} (Golpe ${state.copHits}/8)`);
+    if (state.copHits >= 8 || state.player.hp <= 0) {
       this.triggerDeath("jail");
     }
   },
@@ -1722,9 +1743,9 @@ const Game = {
     state.dead = true;
     state.deathCause = cause;
     state.copHits = 0;
+    state.lastCopHitAt = 0;
 
     if (cause === "jail") {
-      // Pierde el 10% del dinero y TODAS las armas
       const lost = Math.round(state.player.money * 0.10);
       state.player.money = Math.max(0, state.player.money - lost);
       const hadWeapons = (state.player.bag.cuchillo || 0) > 0 || (state.player.bag.pistola || 0) > 0;
@@ -1735,7 +1756,7 @@ const Game = {
 
       document.getElementById("death-title").textContent = "🚔 CAPTURADO POR LA POLICÍA";
       document.getElementById("death-summary").textContent =
-        `Te capturaron tras 3 golpes. Perdiste ${fmtCOP(lost)} (10%)${hadWeapons ? " y todas tus armas" : ""}.`;
+        `Te capturaron tras 8 golpes. Perdiste ${fmtCOP(lost)} (10%)${hadWeapons ? " y todas tus armas" : ""}.`;
       document.getElementById("death-btn").textContent = "🚔 Salir de la Estación de Policía";
     } else {
       const lost = Math.round(state.player.money * 0.15);
@@ -1764,6 +1785,7 @@ const Game = {
   respawnAfterDown() {
     state.dead = false;
     state.copHits = 0;
+    state.lastCopHitAt = 0;
     state.player.hp = getMaxHP(); state.player.hunger = 60; state.player.thirst = 60; state.player.energy = 50;
     state.player.wantedUntil = 0;
     if (state.deathCause === "jail") {
@@ -1881,7 +1903,7 @@ const Game = {
     } else if (t.type === "governor") {
       this.openModal(t.label, `
         <div class="action-item"><div><strong>🛡️ Guardia / Ejército</strong><small>Refuerza el puente contra la otra ciudad</small></div><button class="action-btn" onclick="NetSync.publishPost({author:'${t.label}',faction:state.player.faction,type:'alert',scope:'global',text:'⚔️ ¡La gobernación activó la guardia de la ciudad!'});showToast('Guardia alertada');Game.closeModal();">Activar</button></div>
-        <div class="action-item"><div><strong>📜 Indulto de Ciudad</strong><small>Limpia tu estado BUSCADO ($5.000)</small></div><button class="action-btn" onclick="if(state.player.money>=5000){state.player.money-=5000;state.player.wantedUntil=0;state.copHits=0;showToast('✅ Estado BUSCADO limpiado');Game.updateHUD();Game.closeModal();}else showToast('Necesitas $5.000');">Pagar</button></div>
+        <div class="action-item"><div><strong>📜 Indulto de Ciudad</strong><small>Limpia tu estado BUSCADO ($5.000)</small></div><button class="action-btn" onclick="if(state.player.money>=5000){state.player.money-=5000;state.player.wantedUntil=0;state.copHits=0;state.lastCopHitAt=0;showToast('✅ Estado BUSCADO limpiado');Game.updateHUD();Game.closeModal();}else showToast('Necesitas $5.000');">Pagar</button></div>
       `);
     } else if (t.type === "fishing") this.startFishing();
     else if (t.type === "farm") this.startFarming();
@@ -2271,7 +2293,11 @@ function animate(now) {
   const target = state.inVehicle ? state.inVehicle.mesh : World3D.playerMesh;
   if (!World3D.renderer || !World3D.scene || !World3D.camera || !target) return;
 
-  // Ciclo día/noche + encendido automático de postes de luz y ventanas
+  // Reinicio automático del contador de golpes policiales tras 30s
+  if (state.copHits > 0 && Date.now() - (state.lastCopHitAt || 0) > 30000) {
+    state.copHits = 0;
+  }
+
   state.dayTime = (state.dayTime + dt * 0.0022) % 1;
   const isNight = state.dayTime < 0.24 || state.dayTime > 0.78;
   World3D.scene.background.setHex(isNight ? 0x090d16 : 0x87ceeb);
@@ -2355,7 +2381,6 @@ function animate(now) {
     }
   }
 
-  // Perros callejeros
   World3D.streetDogs.forEach(d => {
     if (d.tamed) return;
     d.mesh.position.x += d.dir * 2.0 * dt;
@@ -2363,7 +2388,6 @@ function animate(now) {
     d.mesh.rotation.y = d.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
   });
 
-  // Toros bravos: solo atacan si sacaste leche o le pegaste al toro/vaca
   const bullsAngry = Date.now() < (state.bullsAngryUntil || 0);
   World3D.bulls.forEach(b => {
     if (b.dead) {
@@ -2391,7 +2415,6 @@ function animate(now) {
     }
   });
 
-  // NPCs
   World3D.npcs.forEach(n => {
     if (n.hitCd > 0) n.hitCd -= dt;
     if (n.dead) {
@@ -2416,7 +2439,6 @@ function animate(now) {
     }
   });
 
-  // Daño por atropello
   if (state.inVehicle && moveSpeed > 5) {
     World3D.npcs.forEach(n => {
       if (!n.dead && (n.hitCd || 0) <= 0 && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) < 2.8) {
@@ -2477,7 +2499,7 @@ function animate(now) {
   });
 
   const isWanted = Date.now() < (state.player.wantedUntil || 0);
-  if (!isWanted && state.copHits > 0) state.copHits = 0;
+  if (!isWanted && state.copHits > 0) { state.copHits = 0; state.lastCopHitAt = 0; }
 
   const flash = Math.floor(now / 220) % 2 === 0;
   World3D.policeCars.forEach(pc => {
@@ -2497,7 +2519,6 @@ function animate(now) {
       const dz = state.player.z - pc.mesh.position.z;
       const d = Math.hypot(dx, dz) || 1;
       if (d < 85) {
-        // Patrulla más lenta al perseguir (11.5)
         const nx = pc.mesh.position.x + (dx / d) * 11.5 * dt;
         const nz = pc.mesh.position.z + (dz / d) * 11.5 * dt;
         if (World3D.canMoveTo(nx, nz, 1.4)) { pc.mesh.position.x = nx; pc.mesh.position.z = nz; }
@@ -2509,7 +2530,6 @@ function animate(now) {
         }
       }
     } else {
-      // Patrulla más lenta al rondar (6.5)
       const nx = pc.mesh.position.x + pc.dir * 6.5 * dt;
       if (Math.abs(nx - pc.homeX) > 36 || !World3D.canMoveTo(nx, pc.mesh.position.z, 1.4)) pc.dir *= -1;
       else pc.mesh.position.x = nx;
