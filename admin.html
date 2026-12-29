@@ -93,34 +93,64 @@
 
   <script>
     let allUsers = {};
+    let adminDb = null;
+
+    function getFirebaseConfig() {
+      // Busca la configuración en los nombres más comunes que se usan en js/config.js
+      if (typeof FIREBASE_CONFIG !== "undefined") return FIREBASE_CONFIG;
+      if (window.FIREBASE_CONFIG) return window.FIREBASE_CONFIG;
+      if (typeof firebaseConfig !== "undefined") return firebaseConfig;
+      if (window.firebaseConfig) return window.firebaseConfig;
+      return null;
+    }
+
+    function initAdminFirebase() {
+      if (typeof firebase === "undefined") {
+        throw new Error("No se cargó la librería de Firebase (revisa conexión o bloqueadores).");
+      }
+
+      // 1. Si NetSync ya tiene la instancia db lista, la usamos
+      if (window.NetSync && NetSync.db) {
+        adminDb = NetSync.db;
+        return;
+      }
+
+      // 2. Si no, intentamos inicializar NetSync
+      if (window.NetSync && typeof NetSync.init === "function") {
+        try { NetSync.init(); } catch (e) {}
+        if (NetSync.db) {
+          adminDb = NetSync.db;
+          return;
+        }
+      }
+
+      // 3. Conexión directa usando la config de js/config.js
+      const cfg = getFirebaseConfig();
+      if (!cfg) {
+        throw new Error("No se encontró FIREBASE_CONFIG ni firebaseConfig en js/config.js.");
+      }
+
+      if (!firebase.apps.length) {
+        firebase.initializeApp(cfg);
+      }
+      adminDb = firebase.database();
+    }
 
     async function loadUsers() {
       const status = document.getElementById("status-msg");
-      status.textContent = "Cargando usuarios desde la base de datos...";
+      status.style.color = "#38bdf8";
+      status.textContent = "Conectando a Firebase...";
       allUsers = {};
 
       try {
-        if (window.NetSync && !NetSync.enabled) {
-          NetSync.init();
-        }
-
-        if (window.NetSync && NetSync.enabled && NetSync.db) {
-          const snap = await NetSync.db.ref("users").once("value");
-          allUsers = snap.val() || {};
-          status.textContent = `✅ Conectado a Firebase · ${Object.keys(allUsers).length} usuarios encontrados.`;
-        } else {
-          // Respaldo con localStorage si no hay Firebase activo
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && k.startsWith("db_user_")) {
-              const userKey = k.replace("db_user_", "");
-              allUsers[userKey] = JSON.parse(localStorage.getItem(k));
-            }
-          }
-          status.textContent = `⚠️ Modo local (localStorage) · ${Object.keys(allUsers).length} usuarios.`;
-        }
+        initAdminFirebase();
+        const snap = await adminDb.ref("users").once("value");
+        allUsers = snap.val() || {};
+        status.style.color = "#4ade80";
+        status.textContent = `✅ Conectado a Firebase · ${Object.keys(allUsers).length} usuarios encontrados.`;
       } catch (err) {
-        status.textContent = "❌ Error al cargar usuarios: " + (err.message || err);
+        status.style.color = "#fca5a5";
+        status.textContent = "❌ Error Firebase: " + (err.message || err);
       }
 
       renderUsers();
@@ -135,7 +165,7 @@
       });
 
       if (!entries.length) {
-        list.innerHTML = `<div class="user-card"><small>No se encontraron usuarios.</small></div>`;
+        list.innerHTML = `<div class="user-card"><small>No se encontraron usuarios en el nodo "users" de Firebase.</small></div>`;
         return;
       }
 
@@ -186,23 +216,21 @@
 
     async function saveUser(userKey) {
       const rec = allUsers[userKey];
-      if (!rec) return;
+      if (!rec || !adminDb) return;
 
       const money = Number(document.getElementById(`money-${userKey}`).value);
       const hp = Number(document.getElementById(`hp-${userKey}`).value);
       const strength = Number(document.getElementById(`str-${userKey}`).value);
       const newPass = document.getElementById(`pass-${userKey}`).value.trim();
 
-      const updatedProfile = {
-        ...(rec.profile || {}),
-        money: isNaN(money) ? 0 : money,
-        hp: isNaN(hp) ? 100 : hp,
-        strength: isNaN(strength) ? 10 : strength
-      };
-
       const updatedRecord = {
         ...rec,
-        profile: updatedProfile
+        profile: {
+          ...(rec.profile || {}),
+          money: isNaN(money) ? 0 : money,
+          hp: isNaN(hp) ? 100 : hp,
+          strength: isNaN(strength) ? 10 : strength
+        }
       };
 
       if (newPass.length > 0) {
@@ -214,17 +242,10 @@
       }
 
       try {
-        if (window.NetSync && NetSync.enabled && NetSync.db) {
-          await NetSync.db.ref("users/" + userKey).set(updatedRecord);
-        }
-        localStorage.setItem("db_user_" + userKey, JSON.stringify(updatedRecord));
+        await adminDb.ref("users/" + userKey).set(updatedRecord);
         allUsers[userKey] = updatedRecord;
         document.getElementById(`pass-${userKey}`).value = "";
-        if (typeof showToast === "function") {
-          showToast(`✅ Usuario @${userKey} actualizado`);
-        } else {
-          alert(`Usuario @${userKey} actualizado`);
-        }
+        alert(`✅ Usuario @${userKey} actualizado en Firebase`);
         renderUsers();
       } catch (err) {
         alert("Error al guardar: " + (err.message || err));
