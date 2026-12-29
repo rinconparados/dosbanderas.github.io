@@ -1,6 +1,6 @@
-/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y UTILIDADES */
+/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y SISTEMA DE AUDIO ESPACIAL */
 const GAME_CONFIG = {
-  worldHalf: 200,                            // Mapa ampliado al doble (400 x 400)
+  worldHalf: 200,                            // Mapa 400 x 400
   riverMinX: -12,
   riverMaxX: 12,
   bridgeMinZ: -10,
@@ -13,8 +13,16 @@ const GAME_CONFIG = {
   netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
   netHostMs: 140,                            // Host sincroniza entidades en vivo
   postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
-  postTtlSystemMs: 2 * 60 * 60 * 1000        // 2 horas
+  postTtlSystemMs: 2 * 60 * 60 * 1000,       // 2 horas
+  policeGiveUpGameHours: 1.5                 // Hora y media DEL JUEGO sin atraparte
 };
+
+const RADIO_STATIONS = [
+  { id: 0, name: "Urbano Flow", bpm: 96, base: [130.81, 146.83, 164.81, 196.0], wave: "sawtooth" },
+  { id: 1, name: "Reggae Chill", bpm: 78, base: [174.61, 164.81, 146.83, 130.81], wave: "triangle" },
+  { id: 2, name: "Popular / Salsa", bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" },
+  { id: 3, name: "Electrónica Night", bpm: 126, base: [110.0, 130.81, 146.83, 164.81], wave: "sawtooth" }
+];
 
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyDc-GmTkCoDAN57dlM4fnlFStB-Y-vjIfs",
@@ -53,7 +61,14 @@ const state = {
   trafficPhase: 0,
   flashlightOn: false,
   tiedCow: null,
-  lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "", dog: 0 },
+  isRaining: false,
+  lastPeriodKey: "",
+  hidingSpotsUsed: {},
+  radioOn: false,
+  radioStation: 0,
+  wantedCity: null,
+  wantedStartGameTime: 0,
+  lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "", dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0 },
   remoteEntities: {
     cars: {},
     policeCars: {},
@@ -72,7 +87,7 @@ const state = {
     bag: {
       pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1,
       botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
-      pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0
+      parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0
     },
     hasDog: false,
     equippedWeapon: null,
@@ -82,6 +97,7 @@ const state = {
     children: [],
     contacts: [],
     wantedUntil: 0,
+    hiddenUntil: 0,
     lastSeen: Date.now(),
     x: -36, z: 0, rotY: Math.PI / 2
   },
@@ -97,6 +113,7 @@ const state = {
   otherPlayers: {},
   chatBubbles: {},
   dayTime: 0.35,
+  dayIndex: 0,
   nearbyTarget: null,
   shakeTime: 0,
   attackAnimTime: 0
@@ -132,7 +149,6 @@ async function hashPass(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-/* FIX: Ahora sí usa #toast-container del index.html */
 function showToast(msg, ms = 2800) {
   const container = document.getElementById("toast-container");
   if (!container) return;
@@ -148,23 +164,52 @@ function showToast(msg, ms = 2800) {
   }, ms);
 }
 
+/* SISTEMA DE AUDIO ESPACIAL (más fuerte si está más cerca) */
 const SoundFX = {
   ctx: null,
-  play(freq = 520, dur = 0.08, type = "sine") {
+  _step: 0,
+  _lastBeat: 0,
+  ensure() {
+    if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+  },
+  volForDist(dist, maxDist = 45) {
+    if (dist <= 2) return 1;
+    if (dist >= maxDist) return 0;
+    return Math.max(0, 1 - dist / maxDist);
+  },
+  play(freq = 520, dur = 0.08, type = "sine", vol = 1) {
+    if (vol <= 0.02) return;
     try {
-      if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.ensure();
       const o = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      o.type = type; o.frequency.value = freq;
-      g.gain.setValueAtTime(0.06, this.ctx.currentTime);
+      o.type = type;
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.06 * Math.min(1, vol), this.ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
-      o.connect(g); g.connect(this.ctx.destination);
-      o.start(); o.stop(this.ctx.currentTime + dur);
+      o.connect(g);
+      g.connect(this.ctx.destination);
+      o.start();
+      o.stop(this.ctx.currentTime + dur);
     } catch (_) {}
   },
-  coin() { this.play(880, 0.07, "triangle"); setTimeout(() => this.play(1180, 0.1, "triangle"), 60); },
-  alert() { this.play(320, 0.18, "sawtooth"); setTimeout(() => this.play(220, 0.22, "sawtooth"), 160); },
-  hit() { this.play(120, 0.22, "square"); },
-  shot() { this.play(180, 0.12, "sawtooth"); setTimeout(() => this.play(90, 0.14, "square"), 40); },
-  bark() { this.play(420, 0.07, "square"); setTimeout(() => this.play(340, 0.09, "square"), 90); }
+  coin(vol = 1) { this.play(880, 0.07, "triangle", vol); setTimeout(() => this.play(1180, 0.1, "triangle", vol), 60); },
+  alert(vol = 1) { this.play(320, 0.18, "sawtooth", vol); setTimeout(() => this.play(220, 0.22, "sawtooth", vol), 160); },
+  hit(vol = 1) { this.play(120, 0.22, "square", vol); },
+  shot(vol = 1) { this.play(180, 0.12, "sawtooth", vol); setTimeout(() => this.play(90, 0.14, "square", vol), 40); },
+  bark(vol = 1) { this.play(420, 0.07, "square", vol); setTimeout(() => this.play(340, 0.09, "square", vol), 90); },
+  honk(vol = 1) { this.play(410, 0.18, "sawtooth", vol * 0.7); this.play(515, 0.18, "sawtooth", vol * 0.5); },
+  moo(vol = 1) { this.play(135, 0.38, "sawtooth", vol * 0.55); setTimeout(() => this.play(110, 0.25, "sawtooth", vol * 0.4), 180); },
+  tickRadio(stationIdx, vol = 1) {
+    if (vol <= 0.03) return;
+    const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
+    const now = performance.now();
+    const beatMs = (60000 / st.bpm) / 2;
+    if (now - this._lastBeat < beatMs) return;
+    this._lastBeat = now;
+    const freq = st.base[this._step % st.base.length];
+    this._step++;
+    this.play(freq, 0.12, st.wave, vol * 0.45);
+  }
 };
