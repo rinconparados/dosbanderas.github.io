@@ -1,6 +1,6 @@
 /* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y UTILIDADES */
 const GAME_CONFIG = {
-  worldHalf: 136,
+  worldHalf: 200,                            // Mapa ampliado al doble (400 x 400)
   riverMinX: -12,
   riverMaxX: 12,
   bridgeMinZ: -10,
@@ -8,10 +8,10 @@ const GAME_CONFIG = {
   raftZ: 74,
   walkSpeed: 8.5,
   sprintSpeed: 15,
-  carSpeed: 24,
+  carSpeed: 26,
   rodRentCost: 500,
   netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
-  netHostMs: 140,                            // Host sincroniza patrullas/vacas/carros
+  netHostMs: 140,                            // Host sincroniza entidades en vivo
   postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
   postTtlSystemMs: 2 * 60 * 60 * 1000        // 2 horas
 };
@@ -51,8 +51,19 @@ const state = {
   bullsAngryUntil: 0,
   gpsTarget: null,
   trafficPhase: 0,
-  lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "" },
-  remoteEntities: { cars: {}, policeCars: {}, policeBots: {}, cows: {}, bulls: {}, dogs: {} },
+  flashlightOn: false,
+  tiedCow: null,
+  lastSentPos: { x: 0, z: 0, r: 0, chat: "", car: "", dog: 0 },
+  remoteEntities: {
+    cars: {},
+    policeCars: {},
+    policeBots: {},
+    npcs: {},
+    cows: {},
+    bulls: {},
+    dogs: {},
+    forestAnimals: {}
+  },
   player: {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
     verified: false, isPolice: false,
@@ -121,13 +132,20 @@ async function hashPass(str) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/* FIX: Ahora sí usa #toast-container del index.html */
 function showToast(msg, ms = 2800) {
-  const el = document.getElementById("toast");
-  if (!el) return;
+  const container = document.getElementById("toast-container");
+  if (!container) return;
+  const el = document.createElement("div");
+  el.className = "toast";
   el.textContent = msg;
-  el.classList.remove("hidden");
-  clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
+  container.appendChild(el);
+  while (container.children.length > 3) {
+    container.removeChild(container.firstChild);
+  }
+  setTimeout(() => {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  }, ms);
 }
 
 const SoundFX = {
