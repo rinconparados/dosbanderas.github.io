@@ -19,9 +19,7 @@ const GAME_CONFIG = {
 
 const RADIO_STATIONS = [
   { id: 0, name: "Reggaetón", src: "assets/audio/reggaeton.mp3", offsets: [0, 28, 64, 102, 145], bpm: 96, base: [130.81, 146.83, 164.81, 196.0], wave: "sawtooth" },
-  { id: 1, name: "Salsa", src: "assets/audio/salsa.mp3", offsets: [0, 35, 78, 118, 160], bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" },
-  { id: 2, name: "Reggae Chill", src: null, offsets: [0], bpm: 78, base: [174.61, 164.81, 146.83, 130.81], wave: "triangle" },
-  { id: 3, name: "Electrónica Night", src: null, offsets: [0], bpm: 126, base: [110.0, 130.81, 146.83, 164.81], wave: "sawtooth" }
+  { id: 1, name: "Salsa", src: "assets/audio/salsa.mp3", offsets: [0, 35, 78, 118, 160], bpm: 112, base: [196.0, 220.0, 246.94, 261.63], wave: "square" }
 ];
 
 const FIREBASE_CONFIG = {
