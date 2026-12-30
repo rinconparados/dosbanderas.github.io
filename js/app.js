@@ -28,17 +28,17 @@ const BridgeWarEngine = {
     const list = [];
     (World3D.armyBots || []).forEach((b, i) => {
       if (!b || b.dead || !b.mesh) return;
-      list.push({ id: "army_" + (b.id || i), kind: "army", faction: b.faction || (b.homeX < 0 ? "pueblo" : "orden"), ref: b });
+      list.push({ id: b.id || ("army_" + i), kind: "army", faction: b.faction || (b.homeX < 0 ? "pueblo" : "orden"), ref: b });
     });
     (World3D.policeBots || []).forEach((b, i) => {
       if (!b || b.dead || !b.mesh) return;
       const faction = b.faction || (b.city || (b.mesh.position.x < 0 ? "pueblo" : "orden"));
-      list.push({ id: "pol_" + (b.id || i), kind: "police", faction, ref: b });
+      list.push({ id: b.id || ("pol_" + i), kind: "police", faction, ref: b });
     });
     (World3D.npcs || []).forEach((b, i) => {
       if (!b || b.dead || b.inTaxi || !b.mesh) return;
       const faction = b.faction || (b.baseX < 0 ? "pueblo" : "orden");
-      list.push({ id: "npc_" + (b.id || i), kind: "npc", faction, ref: b });
+      list.push({ id: b.id || ("npc_" + i), kind: "npc", faction, ref: b });
     });
     return list;
   },
@@ -72,28 +72,13 @@ const BridgeWarEngine = {
     for (const bot of bots) {
       const m = bot.ref.mesh;
       const bx = m.position.x, bz = m.position.z;
-      if (this.isInBridge(bx, bz)) {
+      const inBridge = this.isInBridge(bx, bz);
+      if (inBridge) {
         if (bot.faction === "pueblo") puebloInBridge++;
         else ordenInBridge++;
       }
 
-      // Todos los bots corren hacia el puente durante la guerra
-      const sideSign = bot.faction === "pueblo" ? -1 : 1;
-      const seed = bot.id.charCodeAt(bot.id.length - 1) || 1;
-      const targetX = sideSign * (2.5 + (seed % 5) * 1.4);
-      const targetZ = ((seed * 7) % 15) - 7;
-      const dx = targetX - bx, dz = targetZ - bz;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist > 1.8) {
-        const speed = bot.kind === "army" ? 5.6 : bot.kind === "police" ? 5.2 : 4.6;
-        m.position.x += (dx / dist) * speed * dt;
-        m.position.z += (dz / dist) * speed * dt;
-        m.rotation.y = Math.atan2(dx, dz);
-        World3D.animateHumanoid(m, speed, dt);
-      }
-
-      // Buscar rival más cercano para disparar con pistola
+      // Buscar rival más cercano para disparar con pistola (nunca aliados)
       let best = null, bestDist = 30;
       for (const other of bots) {
         if (other.faction === bot.faction || other.ref.dead) continue;
@@ -106,11 +91,31 @@ const BridgeWarEngine = {
         if (d < bestDist) { bestDist = d; best = { type: "player", target: pl, x: pl.x, z: pl.z }; }
       }
 
+      // Correr hacia el puente si aún no está en él o no tiene rival en rango
+      const sideSign = bot.faction === "pueblo" ? -1 : 1;
+      const seed = bot.id.charCodeAt(bot.id.length - 1) || 1;
+      const targetX = sideSign * (2.5 + (seed % 5) * 1.4);
+      const targetZ = ((seed * 7) % 15) - 7;
+      const dx = targetX - bx, dz = targetZ - bz;
+      const dist = Math.hypot(dx, dz);
+
+      let movingSpeed = 0;
+      if (!inBridge || (!best && dist > 1.8)) {
+        movingSpeed = bot.kind === "army" ? 6.6 : bot.kind === "police" ? 6.0 : 5.4;
+        m.position.x += (dx / (dist || 1)) * movingSpeed * dt;
+        m.position.z += (dz / (dist || 1)) * movingSpeed * dt;
+        m.rotation.y = Math.atan2(dx, dz);
+      }
+
+      let atkAnim = 0;
       if (best) {
         m.rotation.y = Math.atan2(best.x - bx, best.z - bz);
         const cd = 850 + (seed % 5) * 160;
-        if (now - (this.lastShotAt[bot.id] || 0) >= cd) {
+        const elapsedShot = now - (this.lastShotAt[bot.id] || 0);
+        if (elapsedShot < 260) atkAnim = 1 - elapsedShot / 260;
+        if (elapsedShot >= cd) {
           this.lastShotAt[bot.id] = now;
+          atkAnim = 1;
           const distMe = Math.hypot(bx - state.player.x, bz - state.player.z);
           const vol = SoundFX.volForDist(distMe, 65);
           if (vol > 0.02) SoundFX.shot(vol * 0.65);
@@ -124,15 +129,16 @@ const BridgeWarEngine = {
               best.target.ref.respawnAt = serverNow() + 9000;
               best.target.ref.mesh.visible = false;
             }
-          } else if (best.type === "player" && best.target.isLocal && !state.player.inTank) {
+          } else if (best.type === "player" && best.target.isLocal && !state.player.inTank && serverNow() >= (state.player.hiddenUntil || 0)) {
             state.player.hp = Math.max(0, state.player.hp - 7);
             if (state.player.hp <= 0) Game.triggerDeath("hospital");
           }
         }
       }
+
+      World3D.animateHumanoid(m, movingSpeed, dt, null, false, atkAnim, "gun");
     }
 
-    // Reaparición rápida de bots caídos en guerra para mantener el combate vivo
     const sNow = serverNow();
     [...(World3D.policeBots || []), ...(World3D.npcs || []), ...(World3D.armyBots || [])].forEach(b => {
       if (b.dead && b.respawnAt && sNow >= b.respawnAt) {
@@ -143,7 +149,6 @@ const BridgeWarEngine = {
       }
     });
 
-    // Regla de bandera: mayoría de bots vs. bloqueo por jugador real
     const lock = state.war.flagLockedByPlayer;
     let nextFlag = state.bridgeFlag;
     if (lock) {
@@ -174,6 +179,45 @@ const BridgeWarEngine = {
     }
   }
 };
+
+function applyRemoteEntities(dt) {
+  if (state.isHost || !state.remoteEntities || !window.World3D) return;
+  const f = Math.min(1, dt * 10);
+  const re = state.remoteEntities;
+
+  if (re.cars) {
+    World3D.traffic.forEach(c => {
+      const d = re.cars[c.id];
+      if (!d || c.driver === state.playerId || c.saved) return;
+      c.mesh.position.x += (d.x - c.mesh.position.x) * f;
+      c.mesh.position.z += (d.z - c.mesh.position.z) * f;
+      c.mesh.rotation.y = d.r || 0;
+      c.parked = !!d.p;
+    });
+  }
+  const syncList = (arr, map, isHuman = true) => {
+    if (!map) return;
+    arr.forEach(ent => {
+      const d = map[ent.id];
+      if (!d) return;
+      const dist = Math.hypot(d.x - ent.mesh.position.x, d.z - ent.mesh.position.z);
+      ent.mesh.position.x += (d.x - ent.mesh.position.x) * f;
+      ent.mesh.position.z += (d.z - ent.mesh.position.z) * f;
+      ent.mesh.rotation.y = d.r || 0;
+      ent.dead = !!d.d;
+      if (d.h !== undefined) ent.hp = d.h;
+      ent.mesh.visible = !ent.dead;
+      if (isHuman && !ent.dead) World3D.animateHumanoid(ent.mesh, dist > 0.08 ? 6 : 0, dt);
+    });
+  };
+  syncList(World3D.policeCars, re.policeCars, false);
+  syncList(World3D.policeBots, re.policeBots, true);
+  syncList(World3D.armyBots, re.armyBots, true);
+  syncList(World3D.npcs, re.npcs, true);
+  syncList(World3D.bulls, re.bulls, false);
+  syncList(World3D.cows, re.cows, false);
+  syncList(World3D.streetDogs, re.dogs, false);
+}
 
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
@@ -540,7 +584,7 @@ function drawMiniMap() {
 }
 
 const Game = {
-  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0, lastAmbientSfx: 0, lastTurretShot: 0, lastTankRamCd: 0, _wasHidden: false, _honkTimer: null,
+  lastSave: 0, lastNet: 0, lastHostPush: 0, lastLabels: 0, lastEventCheck: 0, lastAmbientSfx: 0, lastTurretShot: 0, lastTankRamCd: 0, lastCopChaseHit: 0, _wasHidden: false, _honkTimer: null,
   toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); else document.exitFullscreen?.().catch(() => {}); },
   getSectorLabel() {
     const city = state.player.x < 0 ? "Pueblo" : "Orden";
@@ -569,7 +613,7 @@ const Game = {
     SoundFX.setHornHold(false);
   },
   registerWarAttack(attackerFaction, bridgeSide) {
-    const gameHours = (serverNow() / 1000) * 0.0018 * 24;
+    const gameHours = getGameClock().totalGameHours;
     const isBridgeBreak = Math.abs(state.player.x) < 11 && Math.abs(state.player.z) < 9;
     const nextWar = {
       ...state.war,
@@ -582,10 +626,11 @@ const Game = {
     NetSync.saveWar(nextWar);
   },
   setWanted() {
+    if (state.war.active) return; // Durante la guerra la policía no persigue
     const nowMs = serverNow();
     state.player.wantedUntil = nowMs + 120000;
     state.wantedCity = state.player.x < 0 ? "pueblo" : "orden";
-    state.wantedStartGameTime = (nowMs / 1000) * 0.0018 * 24;
+    state.wantedStartGameTime = getGameClock().totalGameHours;
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
   saveProfile() {
@@ -619,8 +664,9 @@ const Game = {
     if (btn) btn.textContent = state.player.inTank ? "💥 Cañón" : w === "pistola" ? "🔫 Disparar" : w === "cuchillo" ? "🔪 Acuchillar" : "👊 Golpear";
   },
   useWeapon() {
-    state.attackAnimTime = 0.25;
+    state.attackAnimTime = 0.28;
     if (state.player.inTank) {
+      state.attackMode = "gun";
       if ((state.player.bag.municionPesada || 0) <= 0) return showToast("Necesitas Munición Pesada (Mercado Clandestino)");
       state.player.bag.municionPesada--;
       const dmg = getTankDamage(state.player.level);
@@ -635,6 +681,7 @@ const Game = {
 
     const w = state.player.equippedWeapon || "puño";
     const isGun = w === "pistola";
+    state.attackMode = isGun ? "gun" : "punch";
     const range = isGun ? 30 : 4.4;
     const dmg = isGun ? 32 : 10 + Math.floor(state.player.strength * 0.4);
     if (isGun) {
@@ -649,11 +696,11 @@ const Game = {
   applyAreaDamage(range, dmg, weapon) {
     Object.values(state.otherPlayers).forEach(op => {
       if (op.hid) return;
-      if (state.war.active && op.faction === state.player.faction) return;
+      if (state.war.active && op.faction === state.player.faction) return; // Cero fuego amigo en guerra
       const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
       if (d <= range && op.user) {
         NetSync.sendCombatHit(op.user, dmg, weapon);
-        this.registerWarAttack(state.player.faction, state.player.faction);
+        if (Math.abs(state.player.x) < 28 || state.war.active) this.registerWarAttack(state.player.faction, state.player.faction);
         this.setWanted();
         if (op.hasDog) SoundFX.bark(SoundFX.volForDist(d, 40));
         showToast(`🎯 Impactaste a @${op.user} (-${dmg} HP)`);
@@ -661,6 +708,7 @@ const Game = {
     });
 
     World3D.policeBots.forEach(pb => {
+      if (state.war.active && pb.city === state.player.faction) return;
       if (!pb.dead && Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) <= range) {
         pb.hp -= dmg; this.setWanted();
         if (pb.hp <= 0) { pb.dead = true; pb.respawnAt = serverNow() + 8000; pb.mesh.visible = false; state.player.money += 8500; showToast("👮 Policía eliminado (+$8.500)"); }
@@ -669,6 +717,7 @@ const Game = {
     });
 
     World3D.policeCars.forEach(pc => {
+      if (state.war.active && pc.city === state.player.faction) return;
       if (!pc.dead && Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z) <= range + 1.5) {
         pc.hp -= dmg; this.setWanted();
         if (pc.hp <= 0) { pc.dead = true; pc.respawnAt = serverNow() + 12000; pc.mesh.visible = false; pc.officerOut = false; state.player.money += 16000; showToast("🚓 ¡Patrulla destruida! (+$16.000)"); }
@@ -681,6 +730,34 @@ const Game = {
         n.hp -= dmg; this.setWanted();
         if (n.hp <= 0) { n.dead = true; n.respawnAt = serverNow() + 10000; n.mesh.visible = false; state.player.money += 2800; showToast("💥 +$2.800"); }
         NetSync.updateEntityDamage("npcs", n.id, n.hp, n.dead);
+      }
+    });
+
+    World3D.cows.forEach(c => {
+      if (!c.dead && Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) <= range + 1.2) {
+        c.hp = (c.hp ?? 75) - dmg;
+        SoundFX.moo(0.9);
+        if (c.hp <= 0) {
+          c.dead = true; c.respawnAt = serverNow() + 18000; c.mesh.visible = false;
+          if (state.tiedCow === c) { state.tiedCow.tied = false; state.tiedCow = null; }
+          state.player.bag.pescado = (state.player.bag.pescado || 0) + 2;
+          state.player.money += 6000;
+          showToast("🐄 Vaca abatida: +$6.000 y +2 suministros");
+        }
+        NetSync.updateEntityDamage("cows", c.id, c.hp, c.dead);
+      }
+    });
+
+    World3D.forestAnimals.forEach(a => {
+      if (!a.dead && Math.hypot(a.mesh.position.x - state.player.x, a.mesh.position.z - state.player.z) <= range + 1.2) {
+        a.hp = (a.hp ?? 55) - dmg;
+        if (a.hp <= 0) {
+          a.dead = true; a.respawnAt = serverNow() + 16000; a.mesh.visible = false;
+          const bonus = a.type === "deer" ? 7500 : 4500;
+          state.player.money += bonus;
+          state.player.bag.cosecha = (state.player.bag.cosecha || 0) + 1;
+          showToast(`🦌 ${a.type === "deer" ? "Ciervo" : "Oveja"} cazado: +${fmtCOP(bonus)}`);
+        }
       }
     });
 
@@ -946,7 +1023,7 @@ const Game = {
     else {
       if ((state.player.bag.cuerda || 0) <= 0) return showToast("Compra una 🪢 Cuerda en la Ferretería");
       if (state.tiedCow) state.tiedCow.tied = false;
-      state.tiedCow = cowRef; cowRef.tied = true; showToast("🐄 ¡Vaca atada! Camina y te seguirá");
+      state.tiedCow = cowRef; cowRef.tied = true; showToast("🐄 ¡Vaca atada! Te seguirá en rango de 3 m");
     }
   },
   milkCow(cowRef) {
@@ -1159,7 +1236,7 @@ const Game = {
   updateWarBoard() {
     const el = document.getElementById("hud-war-board");
     if (!el) return;
-    const gameHours = (serverNow() / 1000) * 0.0018 * 24;
+    const gameHours = getGameClock().totalGameHours;
     if (state.war.active) {
       const idleLeft = Math.max(0, GAME_CONFIG.warIdleEndGameHours - (gameHours - (state.war.lastAttackGameHours || gameHours)));
       const lockTxt = state.war.flagLockedByPlayer ? " 🔒" : "";
@@ -1175,7 +1252,7 @@ const Game = {
     document.getElementById("hud-money").textContent = fmtCOP(p.money);
     document.getElementById("hud-level").textContent = p.level;
     document.getElementById("hud-zone").textContent = "📍 " + this.getSectorLabel();
-    document.getElementById("hud-wanted").classList.toggle("hidden", serverNow() > (p.wantedUntil || 0));
+    document.getElementById("hud-wanted").classList.toggle("hidden", state.war.active || serverNow() > (p.wantedUntil || 0));
     document.getElementById("bar-hp").style.width = `${Math.max(0, (p.hp / getMaxHP()) * 100)}%`;
     document.getElementById("bar-hunger").style.width = `${Math.max(0, p.hunger)}%`;
     document.getElementById("bar-thirst").style.width = `${Math.max(0, p.thirst)}%`;
@@ -1249,6 +1326,7 @@ function updateLabels() {
     }
   });
   World3D.armyBots.forEach((ab, i) => {
+    if (ab.dead) return;
     if (Math.hypot(ab.mesh.position.x - state.player.x, ab.mesh.position.z - state.player.z) < 30) {
       const key = "ab_" + i; activePlaces.add(key);
       _syncTagNode(_labelNodes.places, key, "place-tag", ab.label, proj(ab.mesh.position.x, 3.6, ab.mesh.position.z));
@@ -1280,13 +1358,13 @@ function animate(now) {
   if (!World3D.renderer || !target) return;
 
   const sNow = serverNow();
-  const totalGameHours = (sNow / 1000) * 0.0018 * 24;
-  state.dayIndex = Math.floor(totalGameHours / 24);
-  state.dayTime = (totalGameHours % 24) / 24;
+  const clk = getGameClock();
+  const totalGameHours = clk.totalGameHours;
+  state.dayIndex = clk.dayIndex;
+  state.dayTime = clk.dayTime;
   const isDay = state.dayTime >= 0.25 && state.dayTime < 0.78;
   const periodKey = `${state.dayIndex}_${isDay ? "D" : "N"}`;
 
-  // Guerra periódica cada 24h del juego + cierre automático tras 1h del juego sin ataques
   if (state.isHost) {
     if (!state.war.active && state.dayIndex > 0 && state.dayIndex !== state.war.lastTriggeredDay) {
       NetSync.saveWar({
@@ -1303,133 +1381,123 @@ function animate(now) {
     } else if (state.war.active && totalGameHours - (state.war.lastAttackGameHours || totalGameHours) >= GAME_CONFIG.warIdleEndGameHours) {
       const winner = state.war.winnerFaction || state.bridgeFlag || "libre";
       NetSync.saveWar({ ...state.war, active: false, bridgeBreachedBy: null, flagLockedByPlayer: null });
-      NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: `🕊️ Terminó la guerra. Bandera/ganador: ${winner.toUpperCase()}.` });
-    }
-
-    if (state.dayIndex !== state.lastPresidentPostDay) {
-      state.lastPresidentPostDay = state.dayIndex;
-      NetSync.publishPost({ author: "El Profe", faction: "pueblo", verified: true, type: "user", scope: "global", text: "🟡 Pueblo: ¡Defiendan el puente y paguen impuestos para las obras!" });
-      NetSync.publishPost({ author: "Abele", faction: "orden", verified: true, type: "user", scope: "global", text: "🔵 Orden: ¡Disciplina y control en el cruce! Mantengan el orden." });
+      NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: `🕊️ ¡Tregua en el puente! Ganador: ${winner.toUpperCase()}.` });
     }
   }
 
-  // Impuestos periódicos por propiedad
-  if (state.dayIndex !== state.lastTaxGameDay) {
-    state.lastTaxGameDay = state.dayIndex;
-    const ownedId = getMyOwnedHouseId();
-    if (ownedId) {
-      const tax = Math.round(145000 * GAME_CONFIG.houseTaxRate);
-      if (state.player.money >= tax) {
-        state.player.money -= tax;
-        NetSync.addGovFunds(state.player.faction, tax);
-        showToast(`🏛️ Impuesto de propiedad descontado: -${fmtCOP(tax)}`);
+  if (periodKey !== state.lastPeriodKey) {
+    state.lastPeriodKey = periodKey;
+    const weatherSeed = (state.dayIndex * 7 + (isDay ? 1 : 3)) % 10;
+    state.isRaining = weatherSeed >= 7;
+    World3D.hidingSpots.forEach(sp => { sp.mesh.visible = state.hidingSpotsUsed[sp.id] !== periodKey; });
+    if (state.dayIndex > state.lastTaxGameDay) {
+      state.lastTaxGameDay = state.dayIndex;
+      const myHouseId = getMyOwnedHouseId();
+      if (myHouseId) {
+        const h = state.houses[myHouseId] || {};
+        const tax = Math.round((h.level || 1) * 4500);
+        if (state.player.money >= tax) {
+          state.player.money -= tax;
+          NetSync.addGovFunds(state.player.x < 0 ? "pueblo" : "orden", tax);
+          showToast(`🏛️ Impuesto predial pagado: -${fmtCOP(tax)}`);
+        }
       }
     }
   }
 
-  // Rebote de energizante
+  if (World3D.rainSystem) {
+    World3D.rainSystem.visible = state.isRaining;
+    if (state.isRaining) {
+      const pos = World3D.rainSystem.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let y = pos.getY(i) - 24 * dt;
+        if (y < 0) y = 26;
+        pos.setY(i, y);
+      }
+      pos.needsUpdate = true;
+      World3D.rainSystem.position.set(state.player.x, 0, state.player.z);
+    }
+  }
+
+  const sky = new THREE.Color(isDay ? (state.isRaining ? 0x64748b : 0x87ceeb) : 0x0b1120);
+  World3D.scene.background.lerp(sky, 0.04); World3D.scene.fog.color.copy(World3D.scene.background);
+  World3D.sunLight.intensity = isDay ? (state.isRaining ? 0.55 : 1.0) : 0.22;
+  World3D.hemiLight.intensity = isDay ? 0.78 : 0.34;
+  World3D.streetLights.forEach(sl => { sl.bulbMat.color.setHex(isDay ? 0x64748b : 0xfef08a); sl.haloMat.opacity = isDay ? 0 : 0.32; });
+  World3D.windowLights.forEach(wm => wm.color.setHex(isDay ? 0x334155 : 0xfde047));
+
   if (state.energyCrashAt && sNow >= state.energyCrashAt) {
     state.energyCrashAt = 0;
     const ed = GAME_CONFIG.economy.energyDrink;
     state.player.thirst = Math.max(0, state.player.thirst - ed.crashThirst);
     state.player.energy = Math.max(0, state.player.energy - ed.crashEnergyDrain);
-    showToast("😵‍💫 Bajón del energizante: ¡tienes sed y cansancio!");
+    showToast("😵 Bajón del energizante: te dio sed y cansancio");
   }
 
-  // Expirar incendios de casas
-  Object.keys(state.burningHouses).forEach(hId => {
-    if (sNow >= state.burningHouses[hId]) {
-      delete state.burningHouses[hId];
-      World3D.updateHouseVisuals();
-    }
-  });
-
-  if (periodKey !== state.lastPeriodKey) {
-    state.lastPeriodKey = periodKey;
-    state.hidingSpotsUsed = {};
-    World3D.hidingSpots.forEach(s => { s.mesh.visible = true; });
+  const isHidden = sNow < (state.player.hiddenUntil || 0);
+  if (isHidden) {
+    state.player.wantedUntil = 0;
+    state.wantedCity = null;
+  } else if (state._wasHidden) {
+    showToast("👁️ Saliste del escondite: ya eres visible");
   }
+  state._wasHidden = isHidden;
+  World3D.setHumanoidOpacity(World3D.playerMesh, isHidden ? 0.35 : 1.0);
 
-  const rainDay = state.dayIndex % 2 === 0;
-  const rainAtDay = Math.floor(state.dayIndex / 2) % 2 === 0;
-  state.isRaining = rainDay && (rainAtDay ? isDay : !isDay);
-  if (World3D.rainSystem) {
-    World3D.rainSystem.visible = state.isRaining;
-    if (state.isRaining) {
-      const pos = World3D.rainSystem.geometry.attributes.position.array;
-      for (let i = 0; i < pos.length; i += 3) { pos[i + 1] -= 28 * dt; if (pos[i + 1] < 0) pos[i + 1] = 28; }
-      World3D.rainSystem.geometry.attributes.position.needsUpdate = true;
-      World3D.rainSystem.position.set(state.player.x, 0, state.player.z);
+  if (!state.war.active && sNow < (state.player.wantedUntil || 0)) {
+    const elapsedGame = totalGameHours - (state.wantedStartGameTime || totalGameHours);
+    if (elapsedGame >= GAME_CONFIG.policeGiveUpGameHours) {
+      state.player.wantedUntil = 0; state.wantedCity = null;
+      showToast("🕊️ La policía perdió tu rastro");
     }
   }
 
-  const nightAmt = Math.max(0, Math.min(1, Math.sin((state.dayTime - 0.72) * Math.PI * 2) * 0.5 + 0.5));
-  World3D.scene.background.copy(new THREE.Color(state.isRaining ? 0x64748b : 0x87ceeb)).lerp(new THREE.Color(0x1e293b), nightAmt * 0.72);
-  World3D.scene.fog.color.copy(World3D.scene.background);
-  World3D.hemiLight.intensity = 0.75 - nightAmt * 0.25 - (state.isRaining ? 0.12 : 0);
-  World3D.sunLight.intensity = 1.05 - nightAmt * 0.45 - (state.isRaining ? 0.28 : 0);
-  World3D.streetLights.forEach(sl => { sl.bulbMat.color.setHex(nightAmt > 0.4 ? 0xfef08a : 0x64748b); sl.haloMat.opacity = nightAmt * 0.25; });
-  World3D.windowLights.forEach(wm => wm.color.setHex(nightAmt > 0.4 ? 0xfde047 : 0x334155));
-
-  if (state.radioOn && (state.player.bag.parlante || 0) > 0) SoundFX.tickRadio(state.radioStation, 0.85, state.radioSyncStart);
-  else {
-    let bestVol = 0, bestSt = 0, bestStart = null;
-    Object.values(state.otherPlayers).forEach(op => {
-      if (!op.spk) return;
-      const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
-      const v = SoundFX.volForDist(d, 42);
-      if (v > bestVol) { bestVol = v; bestSt = op.rst || 0; bestStart = op.rStart ?? null; }
-    });
-    if (bestVol > 0.03) SoundFX.tickRadio(bestSt, bestVol, bestStart); else SoundFX.stopRadioAudio();
-  }
-
-  let sirenVol = 0;
-  World3D.policeCars.forEach(pc => {
-    if (pc.dead) return;
-    const d = Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z);
-    const isChasing = sNow < (state.player.wantedUntil || 0) && pc.city === (state.player.x < 0 ? "pueblo" : "orden");
-    const v = SoundFX.volForDist(d, isChasing ? 55 : 28) * (isChasing ? 1 : 0.45);
-    if (v > sirenVol) sirenVol = v;
+  state.trafficPhase += dt * 0.45;
+  const phaseMod = state.trafficPhase % 4;
+  const horizRed = phaseMod >= 2;
+  const vertRed = !horizRed;
+  World3D.trafficLights.forEach(tl => {
+    if (!tl.bulbs || tl.bulbs.length < 4) return;
+    tl.bulbs[0].material = horizRed ? World3D.trafficMats.red : World3D.trafficMats.green;
+    tl.bulbs[1].material = horizRed ? World3D.trafficMats.green : World3D.trafficMats.red;
+    tl.bulbs[2].material = horizRed ? World3D.trafficMats.red : World3D.trafficMats.green;
+    tl.bulbs[3].material = horizRed ? World3D.trafficMats.green : World3D.trafficMats.red;
   });
-  SoundFX.tickSiren(sirenVol);
 
-  state.trafficPhase = Math.floor(sNow / 8000) % 2;
-  const horizRed = state.trafficPhase === 1;
-  if (World3D.trafficMats.red && World3D.trafficMats.green) {
-    World3D.trafficMats.red.color.setHex(horizRed ? 0xef4444 : 0x450a0a);
-    World3D.trafficMats.green.color.setHex(horizRed ? 0x14532d : 0x22c55e);
+  if (state.war.active && state.isHost) {
+    BridgeWarEngine.update(dt, totalGameHours);
   }
 
-  for (let i = World3D.tracers.length - 1; i >= 0; i--) {
-    const tr = World3D.tracers[i]; tr.life -= dt;
-    if (tr.life <= 0) { World3D.scene.remove(tr.mesh); World3D.tracers.splice(i, 1); }
+  // Movimiento del jugador / vehículo / tanque
+  const boostMult = sNow < (state.energyBoostUntil || 0) ? GAME_CONFIG.economy.energyDrink.boostSpeedMult : 1.0;
+  let moveX = joy.x, moveZ = joy.y;
+  const mag = Math.hypot(moveX, moveZ);
+  if (mag > 0.08 && !state.busyAction) {
+    const yaw = Math.atan2(moveX, moveZ) + World3D.camYawOffset;
+    const isTank = state.player.inTank;
+    const spd = (isTank ? GAME_CONFIG.tankSpeed : state.inVehicle ? GAME_CONFIG.carSpeed : (state.sprinting && state.player.energy > 5 ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed)) * boostMult;
+    const nx = state.player.x + Math.sin(yaw) * spd * dt, nz = state.player.z + Math.cos(yaw) * spd * dt;
+    const canCross = isTank || !!state.inVehicle || World3D.canMoveTo(nx, nz, isTank ? 2.4 : 0.75);
+    if (canCross) { state.player.x = nx; state.player.z = nz; }
+    state.player.rotY = yaw;
+    if (state.sprinting && !state.inVehicle && !isTank) state.player.energy = Math.max(0, state.player.energy - 5 * dt);
+    if (isTank && now - this.lastTankRamCd > 650) {
+      const ramDmg = getTankRamDamage(state.player.level);
+      World3D.policeCars.forEach(pc => {
+        if (!pc.dead && Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z) < 5.5) {
+          pc.hp -= ramDmg; Game.lastTankRamCd = now;
+          if (pc.hp <= 0) { pc.dead = true; pc.respawnAt = sNow + 12000; pc.mesh.visible = false; state.player.money += 16000; showToast("🛡️ ¡Patrulla embestida!"); }
+        }
+      });
+    }
+    if (state.inVehicle && state.inVehicle.id && !state.inVehicle.owned) {
+      NetSync.updateDrivenCar(state.inVehicle.id, state.player.x, state.player.z, state.player.rotY - Math.PI / 2, false);
+    }
   }
 
-  const inputMag = Math.hypot(joy.x, joy.y);
-  let moveSpeed = 0;
-  const boostMult = sNow < state.energyBoostUntil ? GAME_CONFIG.economy.energyDrink.boostSpeedMult : 1;
-  const canSprint = state.sprinting && state.player.energy > 10 && !state.inVehicle && !state.player.inTank;
-  if (inputMag > 0.08 && !state.busyAction) {
-    const baseSpeed = state.player.inTank ? GAME_CONFIG.tankSpeed : (state.inVehicle ? GAME_CONFIG.carSpeed : (canSprint ? GAME_CONFIG.sprintSpeed * 1.55 : GAME_CONFIG.walkSpeed)) * boostMult;
-    moveSpeed = baseSpeed * inputMag;
-    const fwdX = -Math.sin(World3D.camYawOffset), fwdZ = -Math.cos(World3D.camYawOffset);
-    const rgtX = Math.cos(World3D.camYawOffset), rgtZ = -Math.sin(World3D.camYawOffset);
-    const dirX = fwdX * (-joy.y) + rgtX * joy.x, dirZ = fwdZ * (-joy.y) + rgtZ * joy.x;
-    const len = Math.hypot(dirX, dirZ) || 1;
-    const nx = state.player.x + (dirX / len) * moveSpeed * dt;
-    const nz = state.player.z + (dirZ / len) * moveSpeed * dt;
-    if (World3D.canMoveTo(nx, state.player.z)) state.player.x = nx;
-    if (World3D.canMoveTo(state.player.x, nz)) state.player.z = nz;
-    state.player.rotY = Math.atan2(dirX, dirZ);
-    if (canSprint) state.player.energy = Math.max(0, state.player.energy - 5.5 * dt);
-    else state.player.energy = Math.max(0, state.player.energy - 0.5 * dt);
-  } else {
-    state.player.energy = Math.min(100, state.player.energy + 2.0 * dt);
-  }
-
-  // Peaje del puente fuera de guerra
-  const curSide = state.player.x < -12 ? "pueblo" : (state.player.x > 12 ? "orden" : null);
-  if (curSide && state.lastTollCrossedSide && curSide !== state.lastTollCrossedSide && !state.war.active && Math.abs(state.player.z) < 12) {
+  // Peaje al cruzar el puente fuera de guerra
+  const curSide = state.player.x < -12 ? "pueblo" : state.player.x > 12 ? "orden" : null;
+  if (curSide && state.lastTollCrossedSide && curSide !== state.lastTollCrossedSide && !state.war.active && !state.player.inTank) {
     if (state.player.money >= GAME_CONFIG.tollCost) {
       state.player.money -= GAME_CONFIG.tollCost;
       NetSync.addGovFunds(curSide, GAME_CONFIG.tollCost);
@@ -1438,172 +1506,234 @@ function animate(now) {
   }
   if (curSide) state.lastTollCrossedSide = curSide;
 
-  state.player.hunger = Math.max(0, state.player.hunger - 0.06 * dt);
-  state.player.thirst = Math.max(0, state.player.thirst - 0.08 * dt);
-  if (state.player.hunger <= 0 || state.player.thirst <= 0) {
-    state.player.hp = Math.max(0, state.player.hp - 1.0 * dt);
-    if (state.player.hp <= 0) Game.triggerDeath("hospital");
+  state.attackAnimTime = Math.max(0, state.attackAnimTime - dt);
+  const atkAnim = Math.min(1, state.attackAnimTime * 3.8);
+
+  if (state.player.inTank && World3D.myTankMesh) {
+    World3D.myTankMesh.position.set(state.player.x, 0, state.player.z);
+    World3D.myTankMesh.rotation.y = state.player.rotY - Math.PI / 2;
+    World3D.playerMesh.visible = false;
+    if (state.myCarMesh) state.myCarMesh.visible = false;
+  } else if (state.inVehicle) {
+    state.inVehicle.mesh.visible = true;
+    state.inVehicle.mesh.position.set(state.player.x, 0, state.player.z);
+    state.inVehicle.mesh.rotation.y = state.player.rotY - Math.PI / 2;
+    World3D.playerMesh.visible = false;
+    if (World3D.myTankMesh) World3D.myTankMesh.visible = false;
+  } else {
+    World3D.playerMesh.visible = true;
+    World3D.playerMesh.position.set(state.player.x, 0, state.player.z);
+    World3D.playerMesh.rotation.y = state.player.rotY;
+    if (World3D.myTankMesh) World3D.myTankMesh.visible = false;
+    if (World3D.speakerMesh) World3D.speakerMesh.visible = !!(state.radioOn && (state.player.bag.parlante || 0) > 0);
+    World3D.animateHumanoid(World3D.playerMesh, mag > 0.08 ? 8.5 : 0, dt, state.busyAction, !!(state.radioOn && (state.player.bag.parlante || 0) > 0), atkAnim, state.attackMode);
   }
 
-  const nearHideSpot = World3D.hidingSpots.some(s => Math.hypot(s.x - state.player.x, s.z - state.player.z) < 5.2);
-  if (Game._wasHidden && !nearHideSpot && sNow < (state.player.hiddenUntil || 0)) {
-    state.player.hiddenUntil = 0;
-    showToast("👁️ Saliste del escondite");
-    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
-  }
-  const isHidden = sNow < (state.player.hiddenUntil || 0);
-  Game._wasHidden = isHidden;
-
-  const carryingSpeaker = state.radioOn && (state.player.bag.parlante || 0) > 0;
-  if (World3D.speakerMesh) World3D.speakerMesh.visible = carryingSpeaker;
-  World3D.setHumanoidOpacity(World3D.playerMesh, isHidden ? 0.35 : 1.0);
-
-  target.position.set(state.player.x, 0, state.player.z);
-  target.rotation.y = (state.inVehicle || state.player.inTank) ? state.player.rotY - Math.PI / 2 : state.player.rotY;
-  World3D.playerMesh.visible = !state.inVehicle && !state.player.inTank;
-  if (World3D.myTankMesh) World3D.myTankMesh.visible = !!state.player.inTank;
-  if (!state.inVehicle && !state.player.inTank) {
-    const mode = state.busyAction === "farm" ? "farm" : state.busyAction === "work" ? "work" : null;
-    World3D.animateHumanoid(World3D.playerMesh, moveSpeed, dt, mode, carryingSpeaker);
+  if (World3D.petDogMesh) {
+    const dx = state.player.x - World3D.petDogMesh.position.x, dz = state.player.z - World3D.petDogMesh.position.z, dist = Math.hypot(dx, dz);
+    if (dist > 3.2) { World3D.petDogMesh.position.x += (dx / dist) * 11 * dt; World3D.petDogMesh.position.z += (dz / dist) * 11 * dt; World3D.petDogMesh.rotation.y = Math.atan2(dx, dz); }
   }
 
-  // Atropello con tanque
-  if (state.player.inTank && moveSpeed > 3 && now - Game.lastTankRamCd > 900) {
-    const ramDmg = getTankRamDamage(state.player.level);
-    let hitAny = false;
-    World3D.policeBots.forEach(pb => {
-      if (!pb.dead && Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) < 4.5) {
-        pb.hp -= ramDmg; hitAny = true;
-        if (pb.hp <= 0) { pb.dead = true; pb.respawnAt = sNow + 8000; pb.mesh.visible = false; }
-      }
-    });
-    World3D.npcs.forEach(n => {
-      if (!n.dead && Math.hypot(n.mesh.position.x - state.player.x, n.mesh.position.z - state.player.z) < 4.2) {
-        n.hp -= ramDmg; hitAny = true;
-        if (n.hp <= 0) { n.dead = true; n.respawnAt = sNow + 10000; n.mesh.visible = false; }
-      }
-    });
-    if (hitAny) { Game.lastTankRamCd = now; SoundFX.hit(1); showToast(`🛡️ Atropello de tanque (-${ramDmg})`); }
-  }
-
-  // Torreta automática en casas de Nivel 3 rivales
-  if (!isHidden && now - Game.lastTurretShot > GAME_CONFIG.economy.houses.turretCooldownMs) {
-    const enemyHouse = Object.entries(state.houses).find(([id, h]) => {
-      if (!h || h.owner === state.player.user || Number(h.level || 1) < 3) return false;
-      const b = World3D.mapBuildings.find(mb => mb.id === id);
-      if (!b) return false;
-      const hCity = b.x < 0 ? "pueblo" : "orden";
-      if (state.war.active && hCity === state.player.faction) return false;
-      return Math.hypot(b.x - state.player.x, b.z - state.player.z) < GAME_CONFIG.economy.houses.turretRange;
-    });
-    if (enemyHouse) {
-      Game.lastTurretShot = now;
-      const dmg = state.player.inTank ? 4 : GAME_CONFIG.economy.houses.turretDamage;
-      state.player.hp = Math.max(0, state.player.hp - dmg);
-      SoundFX.shot(0.8);
-      showToast(`🎯 ¡Torreta de techo te disparó! (-${dmg} HP)`);
-      if (state.player.hp <= 0) Game.triggerDeath("hospital");
+  // Seguimiento real de vaca atada en rango de 3 metros
+  if (state.tiedCow && !state.tiedCow.dead && state.tiedCow.mesh) {
+    const cm = state.tiedCow.mesh;
+    const dx = state.player.x - cm.position.x, dz = state.player.z - cm.position.z, dist = Math.hypot(dx, dz);
+    if (dist > 3.0) {
+      const followSpd = Math.min(9.5, (dist - 2.3) * 3.0);
+      cm.position.x += (dx / dist) * followSpd * dt;
+      cm.position.z += (dz / dist) * followSpd * dt;
+      cm.rotation.y = Math.atan2(dx, dz);
     }
   }
 
-  World3D.interpolateOtherPlayers(dt);
-  const playerCity = state.player.x < 0 ? "pueblo" : "orden";
-
-  if (state.isHost) {
-    World3D.traffic.forEach(c => {
-      if (c.parked || c.driver) return;
-      const blockedAhead = World3D.traffic.some(other => other !== c && !other.parked && Math.abs(other.mesh.position.z - c.mesh.position.z) < 2.2 && (other.mesh.position.x - c.mesh.position.x) * c.dir > 0 && (other.mesh.position.x - c.mesh.position.x) * c.dir < 16);
-      if (blockedAhead) return;
+  // Tráfico en ambos sentidos (E-O y N-S) respetando semáforos
+  const isNearCross = (x, z) => {
+    const nearX = [-152, -110, -68, -26, 26, 68, 110, 152].some(ix => Math.abs(x - ix) < 11);
+    const nearZ = [-138, -92, -46, 0, 46, 92, 138].some(iz => Math.abs(z - iz) < 10);
+    return nearX && nearZ;
+  };
+  World3D.traffic.forEach(c => {
+    if (c.parked || c.driver || c.saved) return;
+    if (c.axis === "z") {
+      if (isNearCross(c.mesh.position.x, c.mesh.position.z) && vertRed) return;
+      c.mesh.position.z += c.dir * c.speed * dt;
+      if (c.mesh.position.z > 142) c.mesh.position.z = -142;
+      if (c.mesh.position.z < -142) c.mesh.position.z = 142;
+    } else {
+      if (isNearCross(c.mesh.position.x, c.mesh.position.z) && horizRed) return;
       c.mesh.position.x += c.dir * c.speed * dt;
       if (c.mesh.position.x > 152) c.mesh.position.x = -152;
       if (c.mesh.position.x < -152) c.mesh.position.x = 152;
-    });
-    World3D.policeCars.forEach(pc => {
-      if (pc.dead) return;
-      pc.mesh.position.x += pc.dir * 6 * dt;
-      if (pc.mesh.position.x <= pc.minX) { pc.mesh.position.x = pc.minX; pc.dir = 1; }
-      if (pc.mesh.position.x >= pc.maxX) { pc.mesh.position.x = pc.maxX; pc.dir = -1; }
-      pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
-    });
-    if (!state.war.active) {
-      World3D.npcs.forEach(n => {
-        if (n.dead || n.inTaxi) return;
-        n.mesh.position.x += n.dir * 1.6 * dt;
-        if (Math.abs(n.mesh.position.x - n.baseX) > 6) n.dir *= -1;
-        n.mesh.rotation.y = n.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-        World3D.animateHumanoid(n.mesh, 3.2, dt);
-      });
     }
-    if (now - Game.lastHostPush > GAME_CONFIG.netHostMs) { Game.lastHostPush = now; NetSync.pushEntities(); }
-    if (now - Game.lastEventCheck > 180000) { Game.lastEventCheck = now; if (!state.worldEvent) NetSync.spawnWorldEvent(); }
-  }
+  });
 
-  // Motor de Guerra en el Puente (todos los bots armados con pistola solo en guerra)
-  if (state.war.active) {
-    BridgeWarEngine.update(dt, totalGameHours);
-  } else {
-    World3D.armyBots.forEach(a => {
-      const inEnemyCity = playerCity !== state.player.faction;
-      const d = Math.hypot(state.player.x - a.mesh.position.x, state.player.z - a.mesh.position.z);
-      if (!isHidden && inEnemyCity && a.faction === playerCity && d < 28 && d < 4.2 && state.armyHitCd <= 0) {
-        state.armyHitCd = 1.25; state.player.hp = Math.max(0, state.player.hp - 14);
-        showToast(`⚔️ ¡Ejército de ${a.faction === "pueblo" ? "Pueblo" : "Orden"} te atacó por invadir!`);
+  // Policía y persecución real (suspendida durante la guerra)
+  const isWanted = !state.war.active && !isHidden && sNow < (state.player.wantedUntil || 0);
+  let nearestCopDist = 999;
+  World3D.policeCars.forEach(pc => {
+    if (pc.dead) { if (sNow >= pc.respawnAt) { pc.dead = false; pc.hp = 350; pc.mesh.visible = true; } return; }
+    const distP = Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z);
+    if (isWanted && pc.city === state.wantedCity && distP < 75) {
+      nearestCopDist = Math.min(nearestCopDist, distP);
+      const dx = state.player.x - pc.mesh.position.x, dz = state.player.z - pc.mesh.position.z, d = Math.hypot(dx, dz) || 1;
+      pc.mesh.position.x += (dx / d) * 16.5 * dt;
+      pc.mesh.position.z += (dz / d) * 16.5 * dt;
+      pc.mesh.rotation.y = Math.atan2(dx, dz) - Math.PI / 2;
+      if (distP < 6.5 && now - Game.lastCopChaseHit > 1400) {
+        Game.lastCopChaseHit = now;
+        state.player.hp = Math.max(0, state.player.hp - 12);
+        SoundFX.hit(1);
+        if (state.player.hp <= 0) Game.triggerDeath("jail");
+      }
+    } else if (!state.war.active) {
+      pc.mesh.position.x += pc.dir * 12 * dt;
+      pc.mesh.position.z += (pc.homeZ - pc.mesh.position.z) * Math.min(1, dt * 3);
+      pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
+      if (pc.mesh.position.x > pc.maxX) pc.dir = -1;
+      if (pc.mesh.position.x < pc.minX) pc.dir = 1;
+    }
+  });
+
+  World3D.policeBots.forEach(pb => {
+    if (pb.dead) { if (!state.war.active && sNow >= pb.respawnAt) { pb.dead = false; pb.hp = 220; pb.mesh.visible = true; } return; }
+    const distP = Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z);
+    if (isWanted && pb.city === state.wantedCity && distP < 42) {
+      nearestCopDist = Math.min(nearestCopDist, distP);
+      const dx = state.player.x - pb.mesh.position.x, dz = state.player.z - pb.mesh.position.z, d = Math.hypot(dx, dz) || 1;
+      if (distP > 4.5) {
+        pb.mesh.position.x += (dx / d) * 8.2 * dt;
+        pb.mesh.position.z += (dz / d) * 8.2 * dt;
+        World3D.animateHumanoid(pb.mesh, 8.2, dt, null, false, 0, "gun");
+      }
+      pb.mesh.rotation.y = Math.atan2(dx, dz);
+      if (distP < 18 && now - (pb.hitCd || 0) > 1300) {
+        pb.hitCd = now;
+        World3D.animateHumanoid(pb.mesh, 0, dt, null, false, 1, "gun");
+        World3D.spawnTracer(pb.mesh.position.x, pb.mesh.position.z, pb.mesh.rotation.y, false);
+        SoundFX.shot(SoundFX.volForDist(distP, 45) * 0.7);
+        state.player.hp = Math.max(0, state.player.hp - 10);
+        if (state.player.hp <= 0) Game.triggerDeath("jail");
+      }
+    }
+  });
+
+  // Toros, vacas y fauna silvestre + reaparición
+  World3D.cows.forEach(c => {
+    if (c.dead) { if (sNow >= c.respawnAt) { c.dead = false; c.hp = 75; c.mesh.visible = true; } return; }
+    if (!c.tied && !c.busy) {
+      c.mesh.position.x += c.dir * 1.4 * dt;
+      if (Math.abs(c.mesh.position.x - c.homeX) > 6) c.dir *= -1;
+    }
+  });
+  World3D.forestAnimals.forEach(a => {
+    if (a.dead) { if (sNow >= a.respawnAt) { a.dead = false; a.hp = 55; a.mesh.visible = true; } return; }
+    a.mesh.position.x += a.dir * 2.1 * dt;
+    if (Math.abs(a.mesh.position.x - a.homeX) > 10) a.dir *= -1;
+    a.mesh.rotation.y = a.dir === 1 ? 0 : Math.PI;
+  });
+  World3D.bulls.forEach(b => {
+    if (b.dead) { if (sNow >= b.respawnAt) { b.dead = false; b.hp = 90; b.mesh.visible = true; } return; }
+    const distP = Math.hypot(b.mesh.position.x - state.player.x, b.mesh.position.z - state.player.z);
+    if (!isHidden && (sNow < (b.angryUntil || 0) || sNow < state.bullsAngryUntil) && distP < 34) {
+      const dx = state.player.x - b.mesh.position.x, dz = state.player.z - b.mesh.position.z, d = Math.hypot(dx, dz) || 1;
+      b.mesh.position.x += (dx / d) * 10.2 * dt; b.mesh.position.z += (dz / d) * 10.2 * dt; b.mesh.rotation.y = Math.atan2(dx, dz);
+      if (distP < 2.6 && now - b.hitCd > 1200) { b.hitCd = now; state.player.hp = Math.max(0, state.player.hp - 18); SoundFX.hit(1); if (state.player.hp <= 0) Game.triggerDeath("hospital"); }
+    }
+  });
+
+  // Torretas de casas Nivel 3 defendiendo contra rivales
+  if (now - Game.lastTurretShot > GAME_CONFIG.economy.houses.turretCooldownMs) {
+    Object.entries(state.houses || {}).forEach(([hid, h]) => {
+      if (!h || Number(h.level || 1) < 3 || !h.owner) return;
+      const parts = World3D.houseMeshes[hid];
+      if (!parts || !parts.roofTurret) return;
+      const bld = World3D.mapBuildings.find(b => b.id === hid);
+      if (!bld) return;
+      const ownerFaction = (state.allUsers?.[h.owner]?.profile?.faction) || (bld.x < 0 ? "pueblo" : "orden");
+      if (ownerFaction === state.player.faction || isHidden) return;
+      const d = Math.hypot(state.player.x - bld.x, state.player.z - bld.z);
+      if (d <= GAME_CONFIG.economy.houses.turretRange) {
+        Game.lastTurretShot = now;
+        const yaw = Math.atan2(state.player.x - bld.x, state.player.z - bld.z);
+        parts.roofTurret.rotation.y = yaw;
+        World3D.spawnTracer(bld.x, bld.z, yaw, false);
+        SoundFX.shot(SoundFX.volForDist(d, 45) * 0.6);
+        state.player.hp = Math.max(0, state.player.hp - GAME_CONFIG.economy.houses.turretDamage);
         if (state.player.hp <= 0) Game.triggerDeath("hospital");
       }
-      a.mesh.position.x += (a.homeX - a.mesh.position.x) * 2.5 * dt;
-      a.mesh.position.z += a.dir * 1.4 * dt;
-      if (Math.abs(a.mesh.position.z - a.homeZ) > 2.2) a.dir *= -1;
-      World3D.animateHumanoid(a.mesh, 4.5, dt);
     });
   }
 
-  if (state.armyHitCd > 0) state.armyHitCd -= dt;
-
-  const camDist = state.camMode === 1 ? 26 : state.camMode === 2 ? 7 : 13;
-  const camH = state.camMode === 1 ? 28 : state.camMode === 2 ? 4.5 : 7.5;
-  World3D.camera.position.set(state.player.x + Math.sin(World3D.camYawOffset) * camDist, camH, state.player.z + Math.cos(World3D.camYawOffset) * camDist);
-  World3D.camera.lookAt(state.player.x, 1.8, state.player.z);
-
-  let found = null;
-  if (state.worldEvent && Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z) < 6) found = { type: "event_crate", label: "Abrir Camión Blindado ($95k)" };
-  if (!found) {
-    for (const p of World3D.places) {
-      if (p.spotRef && !p.spotRef.mesh.visible) continue;
-      if (p.dogRef && p.dogRef.tamed) continue;
-      const px = p.cowRef ? p.cowRef.mesh.position.x : p.dogRef ? p.dogRef.mesh.position.x : p.x;
-      const pz = p.cowRef ? p.cowRef.mesh.position.z : p.dogRef ? p.dogRef.mesh.position.z : p.z;
-      if (Math.hypot(px - state.player.x, pz - state.player.z) < p.radius) { found = p; break; }
-    }
+  // Estelas de bala
+  for (let i = World3D.tracers.length - 1; i >= 0; i--) {
+    const tr = World3D.tracers[i]; tr.life -= dt;
+    if (tr.life <= 0) { World3D.scene.remove(tr.mesh); World3D.tracers.splice(i, 1); }
   }
-  if (!found && !state.inVehicle && !state.player.inTank) {
-    for (const c of World3D.traffic) {
-      if (Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 5.2) {
-        found = { type: "car", label: c.parked ? "Subir al carro" : (c.isTaxi ? "Robar Taxi" : "Robar Carro"), ref: c }; break;
-      }
-    }
-  }
-  state.nearbyTarget = found;
-  const ib = document.getElementById("interact-btn");
-  if (found && !state.busyAction) { document.getElementById("interact-text").textContent = found.label; ib.classList.remove("hidden"); } else ib.classList.add("hidden");
 
-  if (now - Game.lastNet > GAME_CONFIG.netPlayerMs) {
-    Game.lastNet = now;
-    NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY);
-    if (state.inVehicle?.id && !state.inVehicle.owned) NetSync.updateDrivenCar(state.inVehicle.id, state.player.x, state.player.z, state.player.rotY - Math.PI / 2, false);
-    Game.updateHUD();
-  }
-  if (now - Game.lastLabels > 80) { Game.lastLabels = now; updateLabels(); }
-  if (now - Game.lastSave > 10000) { Game.lastSave = now; Game.saveProfile(); }
+  World3D.interpolateOtherPlayers(dt);
+  applyRemoteEntities(dt);
 
-  drawMiniMap();
+  // Audio espacial de sirena y radios cercanas
+  if (now - Game.lastAmbientSfx > 240) {
+    Game.lastAmbientSfx = now;
+    const sirenVol = isWanted ? SoundFX.volForDist(Math.min(nearestCopDist, 26), 55) : 0;
+    SoundFX.tickSiren(sirenVol);
+
+    let bestRadio = null, bestVol = 0;
+    if (state.radioOn && (state.player.bag.parlante || 0) > 0) { bestRadio = { st: state.radioStation, start: state.radioSyncStart }; bestVol = 1; }
+    Object.values(state.otherPlayers).forEach(op => {
+      if (!op.spk) return;
+      const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
+      const v = SoundFX.volForDist(d, 34);
+      if (v > bestVol) { bestVol = v; bestRadio = { st: op.rst || 0, start: op.rStart || 0 }; }
+    });
+    if (bestRadio && bestVol > 0.03) SoundFX.tickRadio(bestRadio.st, bestVol, bestRadio.start);
+    else SoundFX.tickRadio(0, 0);
+  }
+
+  // Cámara
+  const camDist = state.camMode === 1 ? 22 : state.camMode === 2 ? 7 : 13, camH = state.camMode === 1 ? 18 : state.camMode === 2 ? 3.2 : 7.5;
+  const yaw = state.player.rotY + World3D.camYawOffset;
+  let shakeX = 0, shakeY = 0;
+  if (state.shakeTime > 0) { state.shakeTime = Math.max(0, state.shakeTime - dt); shakeX = (Math.random() - 0.5) * 0.6; shakeY = (Math.random() - 0.5) * 0.6; }
+  World3D.camera.position.lerp(new THREE.Vector3(state.player.x - Math.sin(yaw) * camDist + shakeX, camH + shakeY, state.player.z - Math.cos(yaw) * camDist), 0.14);
+  World3D.camera.lookAt(state.player.x + Math.sin(yaw) * 4, 2.0, state.player.z + Math.cos(yaw) * 4);
   World3D.renderer.render(World3D.scene, World3D.camera);
+
+  // Interacción cercana
+  let best = null, bestD = 999;
+  if (state.worldEvent && World3D.eventCrateMesh) {
+    const d = Math.hypot(state.worldEvent.x - state.player.x, state.worldEvent.z - state.player.z);
+    if (d < 8) { best = { type: "event_crate", label: "Botín Blindado", emoji: "💰" }; bestD = d; }
+  }
+  World3D.places.forEach(p => {
+    if (p.spotRef && !p.spotRef.mesh.visible) return;
+    if (p.dogRef && p.dogRef.tamed) return;
+    const px = p.cowRef ? p.cowRef.mesh.position.x : p.dogRef ? p.dogRef.mesh.position.x : p.x;
+    const pz = p.cowRef ? p.cowRef.mesh.position.z : p.dogRef ? p.dogRef.mesh.position.z : p.z;
+    const d = Math.hypot(px - state.player.x, pz - state.player.z);
+    if (d < p.radius && d < bestD) { best = p; bestD = d; }
+  });
+  World3D.traffic.forEach(c => {
+    if (c.saved) return;
+    const d = Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z);
+    if (d < 5.2 && d < bestD) { best = { type: "car", label: c.parked ? "Subir" : "Robar Carro", emoji: "🚗", ref: c }; bestD = d; }
+  });
+  state.nearbyTarget = best;
+  const ib = document.getElementById("btn-interact");
+  if (best) { ib.classList.remove("hidden"); ib.textContent = `${best.emoji || "⚡"} ${best.label}`; } else ib.classList.add("hidden");
+
+  if (now - Game.lastLabels > 65) { Game.lastLabels = now; updateLabels(); drawMiniMap(); Game.updateHUD(); }
+  if (now - Game.lastNet > GAME_CONFIG.netPlayerMs) { Game.lastNet = now; NetSync.ensureHostClaim(); NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY); }
+  if (state.isHost && now - Game.lastHostPush > GAME_CONFIG.netHostMs) { Game.lastHostPush = now; NetSync.pushEntities(); }
+  if (state.isHost && now - Game.lastEventCheck > 45000) { Game.lastEventCheck = now; if (!state.worldEvent && Math.random() < 0.45) NetSync.spawnWorldEvent(); }
+  if (now - Game.lastSave > 15000) { Game.lastSave = now; Game.saveProfile(); }
 }
 
-NetSync.init();
-setupControls();
-const savedSession = localStorage.getItem("db_last_session");
-if (savedSession) {
-  const local = JSON.parse(localStorage.getItem("db_user_" + savedSession) || "null");
-  if (local && local.profile) AuthUI.enterGame(local.profile);
-}
-requestAnimationFrame(animate);
+window.addEventListener("DOMContentLoaded", () => {
+  setupControls();
+  NetSync.init();
+  const lastUser = localStorage.getItem("db_last_session");
+  if (lastUser) { const inp = document.getElementById("auth-user"); if (inp) inp.value = lastUser; }
+  requestAnimationFrame(animate);
+});
