@@ -1,4 +1,4 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, BOCINAS, RADIO Y ESCONDITES */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, BOCINAS, RADIO, GUERRA Y ESCONDITES */
 const NetSync = {
   db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0,
 
@@ -16,6 +16,8 @@ const NetSync = {
       this.listenPlayers();
       this.listenUsers();
       this.listenFlag();
+      this.listenWar();
+      this.listenGovFunds();
       this.listenHouses();
       this.listenTransfers();
       this.listenCombatHits();
@@ -124,21 +126,21 @@ const NetSync = {
     this.db.ref(`world/entities/${group}/${id}`).update({ h: hp, d: dead ? 1 : 0 });
   },
 
-  broadcastShot(x, z, rotY) {
+  broadcastShot(x, z, rotY, isTank = false) {
     if (!this.enabled || !state.playerId) return;
-    this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), ts: serverNow() });
+    this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), tank: isTank ? 1 : 0, ts: serverNow() });
   },
 
   listenShots() {
-    this.db.ref("shots").limitToLast(10).on("child_added", snap => {
+    this.db.ref("shots").limitToLast(12).on("child_added", snap => {
       const s = snap.val();
       if (!s || !state.started) return;
       if (s.by === state.playerId) return;
       if (serverNow() - (s.ts || 0) > 2500) return;
       if (window.World3D) {
-        World3D.spawnTracer(s.x, s.z, s.r);
+        World3D.spawnTracer(s.x, s.z, s.r, !!s.tank);
         const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
-        SoundFX.shot(SoundFX.volForDist(dist, 55));
+        SoundFX.shot(SoundFX.volForDist(dist, s.tank ? 85 : 55));
       }
     });
   },
@@ -167,7 +169,7 @@ const NetSync = {
   },
 
   listenPosts() {
-    this.db.ref("posts").limitToLast(40).on("value", snap => {
+    this.db.ref("posts").limitToLast(45).on("value", snap => {
       const data = snap.val();
       if (!data) { state.socialPosts = []; return; }
       const now = serverNow();
@@ -221,6 +223,7 @@ const NetSync = {
     const chatStr = activeChat ? activeChat.text : "";
     const chatTs = activeChat ? activeChat.ts : 0;
     const carId = state.inVehicle?.id || "";
+    const tank = state.player.inTank ? 1 : 0;
     const hasDog = state.player.hasDog ? 1 : 0;
     const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0;
     const wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
@@ -230,15 +233,15 @@ const NetSync = {
     const rx = r1(x), rz = r1(z), rr = r1(rotY);
 
     const lp = state.lastSentPos;
-    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && chatTs === lp.chatTs && carId === lp.car && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst && rStart === lp.rStart) return;
-    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, chatTs, car: carId, dog: hasDog, hid, wnt, spk, rst, rStart };
+    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && chatTs === lp.chatTs && carId === lp.car && tank === lp.tank && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst && rStart === lp.rStart) return;
+    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, chatTs, car: carId, tank, dog: hasDog, hid, wnt, spk, rst, rStart };
 
     const ref = this.db.ref("players/" + state.playerId);
     ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
-      isPolice: !!state.player.isPolice, power: state.player.power || 0,
-      hasDog, hid, wnt, spk, rst, rStart,
+      isPolice: !!state.player.isPolice, power: state.player.power || 0, level: state.player.level || 1,
+      hasDog, hid, wnt, spk, rst, rStart, tank,
       x: rx, z: rz, rotY: rr, carId,
       chat: chatStr, chatTs,
       ts: now
@@ -254,13 +257,13 @@ const NetSync = {
     const ev = {
       x: 0,
       z: 0,
-      reward: 35000,
+      reward: 95000,
       claimed: false,
       claimedBy: null,
       expiresAt: serverNow() + 90000
     };
     this.db.ref("world/event").set(ev);
-    this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $35.000 apareció en el puente!" });
+    this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $95.000 apareció en el puente!" });
   },
 
   listenWorldEvent() {
@@ -287,18 +290,20 @@ const NetSync = {
   },
 
   listenCombatHits() {
-    this.db.ref("combatHits").limitToLast(20).on("value", snap => {
+    this.db.ref("combatHits").limitToLast(25).on("value", snap => {
       const data = snap.val();
       if (!data || !state.started || state.dead) return;
       Object.entries(data).forEach(([k, h]) => {
         if (h.targetUser === state.player.user && !h.applied) {
           this.db.ref("combatHits/" + k + "/applied").set(true);
+          if (state.war.active && h.fromFaction && h.fromFaction === state.player.faction) return;
           if (serverNow() < (state.player.hiddenUntil || 0)) return;
-          state.player.hp = Math.max(0, state.player.hp - Number(h.dmg || 15));
+          const dmg = state.player.inTank ? Math.max(2, Math.round(Number(h.dmg || 15) * 0.25)) : Number(h.dmg || 15);
+          state.player.hp = Math.max(0, state.player.hp - dmg);
           state.shakeTime = 0.25;
           SoundFX.hit(1);
           if (state.player.hasDog) SoundFX.bark(1);
-          showToast(`💥 @${h.from} te atacó (${h.weapon}) -${h.dmg} HP`);
+          showToast(`💥 @${h.from} te atacó (${h.weapon}) -${dmg} HP`);
           if (state.player.hp <= 0) Game.triggerDeath(h.byCop ? "jail" : "hospital");
           Game.updateHUD();
         }
@@ -309,7 +314,7 @@ const NetSync = {
   sendCombatHit(targetUser, dmg, weapon) {
     if (!this.enabled || !targetUser) return;
     this.db.ref("combatHits").push({
-      from: state.player.user, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow()
+      from: state.player.user, fromFaction: state.player.faction, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow()
     });
   },
 
@@ -327,6 +332,39 @@ const NetSync = {
     localStorage.setItem("db_bridge_flag", faction);
     if (this.enabled) this.db.ref("world/bridgeFlag").set(faction);
     if (window.World3D) World3D.updateFlagVisual();
+  },
+
+  listenWar() {
+    this.db.ref("world/war").on("value", snap => {
+      const w = snap.val();
+      if (!w) return;
+      state.war = { ...state.war, ...w };
+      if (window.Game && Game.updateWarBoard) Game.updateWarBoard();
+    });
+  },
+
+  saveWar(warData) {
+    state.war = { ...state.war, ...warData };
+    if (this.enabled) this.db.ref("world/war").set(state.war);
+    if (window.Game && Game.updateWarBoard) Game.updateWarBoard();
+  },
+
+  listenGovFunds() {
+    this.db.ref("world/govFunds").on("value", snap => {
+      const g = snap.val();
+      if (!g) return;
+      state.govFunds = { pueblo: Number(g.pueblo || 0), orden: Number(g.orden || 0) };
+    });
+  },
+
+  addGovFunds(faction, amount) {
+    const side = faction === "orden" ? "orden" : "pueblo";
+    const delta = Math.round(amount || 0);
+    if (!delta) return;
+    state.govFunds[side] = Math.max(0, (state.govFunds[side] || 0) + delta);
+    if (this.enabled) {
+      this.db.ref("world/govFunds/" + side).transaction(cur => Math.max(0, (cur || 0) + delta));
+    }
   },
 
   listenHouses() {
