@@ -504,28 +504,52 @@ const SoundFX = {
     if (!this._audioEl) {
       this._audioEl = new Audio();
       this._audioEl.loop = true;
-      this._audioEl.preload = "auto";
+      this._audioEl.preload = "metadata";
       this._audioEl.addEventListener("error", () => {
         this._fallbackSynth = true;
       });
     }
-    const idxMap = state.radioJumpIndex || (state.radioJumpIndex = {});
-    const curJump = idxMap[st.id] || 0;
-    const nextJump = jump ? (curJump + 1) % (st.offsets?.length || 1) : curJump;
-    idxMap[st.id] = nextJump;
-    const targetSec = typeof syncStartSec === "number"
-      ? syncStartSec
-      : ((st.offsets && st.offsets[nextJump]) || 0);
-    state.radioSyncStart = targetSec;
+
+    const isLaura = st.src.toLowerCase() === "laura.mp3" || st.id === 2;
+    const tapMap = state.radioJumpIndex || (state.radioJumpIndex = {});
+    const isSameStation = this._activeSrc === st.src;
+
+    let mode = 1; // 1 = inicio, 2 = aleatorio, 3 -> vuelve a inicio
+    if (isLaura) {
+      tapMap[st.id] = 1;
+      mode = 1;
+    } else if (jump) {
+      if (!isSameStation) {
+        tapMap[st.id] = 1;
+      } else {
+        tapMap[st.id] = ((tapMap[st.id] || 0) % 3) + 1;
+      }
+      mode = tapMap[st.id];
+    } else {
+      mode = 1;
+      tapMap[st.id] = 1;
+    }
 
     const applySeekAndPlay = () => {
       try {
-        if (Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 10) {
-          this._audioEl.currentTime = targetSec % Math.max(1, this._audioEl.duration - 5);
+        if (typeof syncStartSec === "number") {
+          const dur = this._audioEl.duration;
+          this._audioEl.currentTime = (Number.isFinite(dur) && dur > 10)
+            ? syncStartSec % Math.max(1, dur - 5)
+            : syncStartSec;
+          state.radioSyncStart = this._audioEl.currentTime;
+        } else if (!isLaura && mode === 2 && Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 10) {
+          const minT = this._audioEl.duration * 0.15;
+          const maxT = this._audioEl.duration * 0.80;
+          const randT = minT + Math.random() * (maxT - minT);
+          this._audioEl.currentTime = randT;
+          state.radioSyncStart = Math.round(randT);
         } else {
-          this._audioEl.currentTime = targetSec;
+          this._audioEl.currentTime = 0;
+          state.radioSyncStart = 0;
         }
       } catch (_) {}
+
       this._audioEl.play().then(() => {
         this._fallbackSynth = false;
       }).catch(() => {
@@ -533,12 +557,11 @@ const SoundFX = {
       });
     };
 
-    if (this._activeSrc !== st.src) {
+    if (!isSameStation) {
       this._activeSrc = st.src;
       this._audioEl.src = st.src;
       this._audioEl.load();
       this._audioEl.addEventListener("loadedmetadata", applySeekAndPlay, { once: true });
-      applySeekAndPlay();
     } else {
       applySeekAndPlay();
     }
@@ -560,11 +583,6 @@ const SoundFX = {
     if (st.src && this._audioEl && !this._fallbackSynth) {
       if (this._activeSrc !== st.src) {
         this.playRadioStation(stationIdx, false, syncStartSec);
-      } else if (typeof syncStartSec === "number" && Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 10) {
-        const expected = syncStartSec % Math.max(1, this._audioEl.duration - 5);
-        if (Math.abs(this._audioEl.currentTime - expected) > 3.5) {
-          try { this._audioEl.currentTime = expected; } catch (_) {}
-        }
       }
       this._audioEl.volume = Math.min(1, Math.max(0.05, vol * 0.85));
       if (this._audioEl.paused) {
