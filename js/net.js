@@ -1,9 +1,10 @@
 /* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, BOCINAS, RADIO, GUERRA Y ESCONDITES */
 const NetSync = {
-  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0,
+  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0, _lastAnimalPush: 0, _joinedAt: 0,
 
   init() {
     try {
+      this._joinedAt = Date.now();
       firebase.initializeApp(FIREBASE_CONFIG);
       this.db = firebase.database();
       this.enabled = true;
@@ -67,16 +68,14 @@ const NetSync = {
 
   pushEntities() {
     if (!this.enabled || !state.isHost || !window.World3D) return;
+    const now = serverNow();
     const payload = {
       cars: {},
       policeCars: {},
       policeBots: {},
       armyBots: {},
       npcs: {},
-      cows: {},
-      bulls: {},
-      dogs: {},
-      ts: serverNow()
+      ts: now
     };
     World3D.traffic.forEach(c => {
       if (!c.id || c.driver || c.saved) return;
@@ -95,15 +94,21 @@ const NetSync = {
     World3D.npcs.forEach(n => {
       payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
     });
-    World3D.cows.forEach(c => {
-      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), d: c.dead ? 1 : 0, h: c.hp ?? 75 };
-    });
-    World3D.bulls.forEach(b => {
-      payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
-    });
-    World3D.streetDogs.forEach(d => {
-      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
-    });
+    if (now - this._lastAnimalPush >= 1000) {
+      this._lastAnimalPush = now;
+      payload.cows = {};
+      payload.bulls = {};
+      payload.dogs = {};
+      World3D.cows.forEach(c => {
+        payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), d: c.dead ? 1 : 0, h: c.hp ?? 75 };
+      });
+      World3D.bulls.forEach(b => {
+        payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
+      });
+      World3D.streetDogs.forEach(d => {
+        payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
+      });
+    }
     this.db.ref("world/entities").update(payload);
   },
 
@@ -142,8 +147,8 @@ const NetSync = {
       if (!s || !state.started) return;
       if (s.by === state.playerId) return;
       if (serverNow() - (s.ts || 0) > 2500) return;
-      state.otherAttackUntil[s.by] = serverNow() + 280;
-      if (s.byUser) state.otherAttackUntil[s.byUser] = serverNow() + 280;
+      const key = s.by || (s.byUser ? "u_" + cleanUser(s.byUser) : "");
+      if (key) state.otherAttackUntil[key] = serverNow() + 280;
       if (window.World3D) {
         World3D.spawnTracer(s.x, s.z, s.r, !!s.tank);
         const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
@@ -295,12 +300,18 @@ const NetSync = {
     this.db.ref("combatHits").limitToLast(25).on("value", snap => {
       const data = snap.val();
       if (!data || !state.started || state.dead) return;
+      const now = serverNow();
       Object.entries(data).forEach(([k, h]) => {
         if (h.targetUser === state.player.user && !h.applied) {
+          if (h.ts && now - h.ts > 30000) {
+            this.db.ref("combatHits/" + k + "/applied").set(true);
+            return;
+          }
           this.db.ref("combatHits/" + k + "/applied").set(true);
           if (state.war.active && h.fromFaction && h.fromFaction === state.player.faction) return;
-          if (serverNow() < (state.player.hiddenUntil || 0)) return;
-          state.otherAttackUntil[h.from] = serverNow() + 280;
+          if (now < (state.player.hiddenUntil || 0)) return;
+          const attackerKey = "u_" + cleanUser(h.from);
+          state.otherAttackUntil[attackerKey] = now + 280;
           const dmg = state.player.inTank ? Math.max(2, Math.round(Number(h.dmg || 15) * 0.25)) : Number(h.dmg || 15);
           state.player.hp = Math.max(0, state.player.hp - dmg);
           state.shakeTime = 0.25;
