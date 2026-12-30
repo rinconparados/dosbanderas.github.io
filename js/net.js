@@ -1,6 +1,5 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, BOCINAS, RADIO, GUERRA Y ESCONDITES */
 const NetSync = {
-  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0,
+  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0, _appliedHits: new Set(),
 
   init() {
     try {
@@ -27,11 +26,7 @@ const NetSync = {
     }
   },
 
-  listenServerTime() {
-    this.db.ref(".info/serverTimeOffset").on("value", snap => {
-      state.serverTimeOffset = snap.val() || 0;
-    });
-  },
+  listenServerTime() { this.db.ref(".info/serverTimeOffset").on("value", snap => { state.serverTimeOffset = snap.val() || 0; }); },
 
   listenHost() {
     const hostRef = this.db.ref("world/host");
@@ -40,10 +35,7 @@ const NetSync = {
       state.hostId = val || null;
       if (!val && state.started && state.playerId) {
         hostRef.transaction(cur => cur || state.playerId).then(res => {
-          if (res.committed && res.snapshot.val() === state.playerId) {
-            state.isHost = true;
-            hostRef.onDisconnect().remove();
-          }
+          if (res.committed && res.snapshot.val() === state.playerId) { state.isHost = true; hostRef.onDisconnect().remove(); }
         });
       } else {
         state.isHost = (val === state.playerId);
@@ -57,73 +49,34 @@ const NetSync = {
     if (!state.hostId) {
       const hostRef = this.db.ref("world/host");
       hostRef.transaction(cur => cur || state.playerId).then(res => {
-        if (res.committed && res.snapshot.val() === state.playerId) {
-          state.isHost = true;
-          hostRef.onDisconnect().remove();
-        }
+        if (res.committed && res.snapshot.val() === state.playerId) { state.isHost = true; hostRef.onDisconnect().remove(); }
       });
     }
   },
 
   pushEntities() {
     if (!this.enabled || !state.isHost || !window.World3D) return;
-    const payload = {
-      cars: {},
-      policeCars: {},
-      policeBots: {},
-      armyBots: {},
-      npcs: {},
-      cows: {},
-      bulls: {},
-      dogs: {},
-      ts: serverNow()
-    };
+    const payload = { cars: {}, policeCars: {}, policeBots: {}, armyBots: {}, npcs: {}, cows: {}, bulls: {}, dogs: {}, ts: serverNow() };
     World3D.traffic.forEach(c => {
       if (!c.id || c.driver || c.saved) return;
       payload.cars[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), p: c.parked ? 1 : 0 };
     });
-    World3D.policeCars.forEach(pc => {
-      payload.policeCars[pc.id] = { x: r1(pc.mesh.position.x), z: r1(pc.mesh.position.z), r: r1(pc.mesh.rotation.y), d: pc.dead ? 1 : 0, h: pc.hp };
-    });
-    World3D.policeBots.forEach(pb => {
-      payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), r: r1(pb.mesh.rotation.y), d: pb.dead ? 1 : 0, h: pb.hp };
-    });
-    World3D.armyBots.forEach(a => {
-      if (!a.id) return;
-      payload.armyBots[a.id] = { x: r1(a.mesh.position.x), z: r1(a.mesh.position.z), r: r1(a.mesh.rotation.y), d: a.dead ? 1 : 0, h: a.hp ?? 140 };
-    });
-    World3D.npcs.forEach(n => {
-      payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
-    });
-    World3D.cows.forEach(c => {
-      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), d: c.dead ? 1 : 0, h: c.hp ?? 75 };
-    });
-    World3D.bulls.forEach(b => {
-      payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
-    });
-    World3D.streetDogs.forEach(d => {
-      payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
-    });
+    World3D.policeCars.forEach(pc => { payload.policeCars[pc.id] = { x: r1(pc.mesh.position.x), z: r1(pc.mesh.position.z), r: r1(pc.mesh.rotation.y), d: pc.dead ? 1 : 0, h: pc.hp }; });
+    World3D.policeBots.forEach(pb => { payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), r: r1(pb.mesh.rotation.y), d: pb.dead ? 1 : 0, h: pb.hp }; });
+    World3D.armyBots.forEach(a => { if (a.id) payload.armyBots[a.id] = { x: r1(a.mesh.position.x), z: r1(a.mesh.position.z), r: r1(a.mesh.rotation.y), d: a.dead ? 1 : 0, h: a.hp ?? 140 }; });
+    World3D.npcs.forEach(n => { payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp }; });
+    World3D.cows.forEach(c => { payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), d: c.dead ? 1 : 0, h: c.hp ?? 75 }; });
+    World3D.bulls.forEach(b => { payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp }; });
+    World3D.streetDogs.forEach(d => { payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 }; });
     this.db.ref("world/entities").update(payload);
   },
 
-  listenEntities() {
-    this.db.ref("world/entities").on("value", snap => {
-      const data = snap.val();
-      if (!data) return;
-      state.remoteEntities = data;
-    });
-  },
+  listenEntities() { this.db.ref("world/entities").on("value", snap => { if (snap.val()) state.remoteEntities = snap.val(); }); },
 
   updateDrivenCar(carId, x, z, rotY, parked = false, sold = false) {
     if (!this.enabled || !carId) return;
-    if (sold) {
-      this.db.ref("world/entities/cars/" + carId).update({ sold: 1, drv: null, p: 0 });
-      return;
-    }
-    this.db.ref("world/entities/cars/" + carId).update({
-      x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId, sold: 0
-    });
+    if (sold) return this.db.ref("world/entities/cars/" + carId).update({ sold: 1, drv: null, p: 0 });
+    this.db.ref("world/entities/cars/" + carId).update({ x: r1(x), z: r1(z), r: r1(rotY), p: parked ? 1 : 0, drv: parked ? null : state.playerId, sold: 0 });
   },
 
   updateEntityDamage(group, id, hp, dead) {
@@ -139,15 +92,13 @@ const NetSync = {
   listenShots() {
     this.db.ref("shots").limitToLast(12).on("child_added", snap => {
       const s = snap.val();
-      if (!s || !state.started) return;
-      if (s.by === state.playerId) return;
+      if (!s || !state.started || s.by === state.playerId) return;
       if (serverNow() - (s.ts || 0) > 2500) return;
       state.otherAttackUntil[s.by] = serverNow() + 280;
       if (s.byUser) state.otherAttackUntil[s.byUser] = serverNow() + 280;
       if (window.World3D) {
         World3D.spawnTracer(s.x, s.z, s.r, !!s.tank);
-        const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
-        SoundFX.shot(SoundFX.volForDist(dist, s.tank ? 85 : 55));
+        SoundFX.shot(SoundFX.volForDist(Math.hypot(s.x - state.player.x, s.z - state.player.z), s.tank ? 85 : 55));
       }
     });
   },
@@ -163,46 +114,30 @@ const NetSync = {
   listenHorns() {
     this.db.ref("horns").limitToLast(10).on("child_added", snap => {
       const h = snap.val();
-      if (!h || !state.started) return;
-      if (h.by === state.playerId) return;
-      if (serverNow() - (h.ts || 0) > 1500) return;
-      const dist = Math.hypot(h.x - state.player.x, h.z - state.player.z);
-      SoundFX.honk(SoundFX.volForDist(dist, 48));
+      if (!h || !state.started || h.by === state.playerId || serverNow() - (h.ts || 0) > 1500) return;
+      SoundFX.honk(SoundFX.volForDist(Math.hypot(h.x - state.player.x, h.z - state.player.z), 48));
     });
   },
 
-  listenUsers() {
-    this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
-  },
+  listenUsers() { this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; }); },
 
   listenPosts() {
     this.db.ref("posts").limitToLast(45).on("value", snap => {
       const data = snap.val();
       if (!data) { state.socialPosts = []; return; }
-      const now = serverNow();
-      const valid = [];
+      const now = serverNow(), valid = [];
       Object.entries(data).forEach(([id, val]) => {
-        const isAuto = val.type === "alert" || val.author === "Sistema";
-        const ttl = isAuto ? GAME_CONFIG.postTtlSystemMs : GAME_CONFIG.postTtlUserMs;
-        if (now - (val.ts || 0) > ttl) {
-          if (state.isHost) this.db.ref("posts/" + id).remove();
-        } else {
-          valid.push({ id, ...val });
-        }
+        const ttl = (val.type === "alert" || val.author === "Sistema") ? GAME_CONFIG.postTtlSystemMs : GAME_CONFIG.postTtlUserMs;
+        if (now - (val.ts || 0) > ttl) { if (state.isHost) this.db.ref("posts/" + id).remove(); }
+        else valid.push({ id, ...val });
       });
       state.socialPosts = valid.sort((a, b) => (b.ts || 0) - (a.ts || 0));
       if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "social") PhoneUI.render();
     });
   },
 
-  publishPost(post) {
-    if (!this.enabled) return;
-    this.db.ref("posts").push({ ...post, ts: serverNow() });
-  },
-
-  deletePost(key) {
-    if (this.enabled && key) this.db.ref("posts/" + key).remove();
-  },
+  publishPost(post) { if (this.enabled) this.db.ref("posts").push({ ...post, ts: serverNow() }); },
+  deletePost(key) { if (this.enabled && key) this.db.ref("posts/" + key).remove(); },
 
   listenPlayers() {
     this.db.ref("players").on("value", snap => {
@@ -213,9 +148,7 @@ const NetSync = {
       Object.entries(data).forEach(([id, p]) => {
         if (p.chat && p.chatTs && now - p.chatTs < 8000) {
           const cur = state.chatBubbles[id];
-          if (!cur || p.chatTs > cur.ts) {
-            state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
-          }
+          if (!cur || p.chatTs > cur.ts) state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
         }
       });
       if (window.World3D && World3D.scene) World3D.syncOtherPlayers(data);
@@ -227,55 +160,35 @@ const NetSync = {
     const now = serverNow();
     const bubble = state.chatBubbles[state.playerId];
     const activeChat = bubble && (now - bubble.ts < 8000) ? bubble : null;
-    const chatStr = activeChat ? activeChat.text : "";
-    const chatTs = activeChat ? activeChat.ts : 0;
-    const carId = state.inVehicle?.id || "";
-    const tank = state.player.inTank ? 1 : 0;
-    const hasDog = state.player.hasDog ? 1 : 0;
-    const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0;
-    const wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
+    const chatStr = activeChat ? activeChat.text : "", chatTs = activeChat ? activeChat.ts : 0;
+    const carId = state.inVehicle?.id || "", tank = state.player.inTank ? 1 : 0, hasDog = state.player.hasDog ? 1 : 0;
+    const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0, wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
     const spk = state.radioOn && (state.player.bag.parlante || 0) > 0 ? 1 : 0;
-    const rst = state.radioStation || 0;
-    const rStart = spk ? Math.round(state.radioSyncStart || 0) : 0;
+    const rst = state.radioStation || 0, rStart = spk ? Math.round(state.radioSyncStart || 0) : 0;
     const rx = r1(x), rz = r1(z), rr = r1(rotY);
-
     const lp = state.lastSentPos;
     if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && chatTs === lp.chatTs && carId === lp.car && tank === lp.tank && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst && rStart === lp.rStart) return;
     state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, chatTs, car: carId, tank, dog: hasDog, hid, wnt, spk, rst, rStart };
-
     const ref = this.db.ref("players/" + state.playerId);
     ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
       isPolice: !!state.player.isPolice, power: state.player.power || 0, level: state.player.level || 1,
-      hasDog, hid, wnt, spk, rst, rStart, tank,
-      x: rx, z: rz, rotY: rr, carId,
-      chat: chatStr, chatTs,
-      ts: now
+      hasDog, hid, wnt, spk, rst, rStart, tank, x: rx, z: rz, rotY: rr, carId, chat: chatStr, chatTs, ts: now
     });
-    if (!this._discSet) {
-      this._discSet = true;
-      ref.onDisconnect().remove();
-    }
+    if (!this._discSet) { this._discSet = true; ref.onDisconnect().remove(); }
   },
 
   spawnWorldEvent() {
     if (!this.enabled || !state.isHost) return;
-    const ev = {
-      x: 0, z: 0, reward: 95000, claimed: false, claimedBy: null, expiresAt: serverNow() + 90000
-    };
-    this.db.ref("world/event").set(ev);
+    this.db.ref("world/event").set({ x: 0, z: 0, reward: 95000, claimed: false, claimedBy: null, expiresAt: serverNow() + 90000 });
     this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $95.000 apareció en el puente!" });
   },
 
   listenWorldEvent() {
     this.db.ref("world/event").on("value", snap => {
       const ev = snap.val();
-      if (!ev || ev.claimed || serverNow() > ev.expiresAt) {
-        state.worldEvent = null;
-        if (window.World3D) World3D.clearEventCrate();
-        return;
-      }
+      if (!ev || ev.claimed || serverNow() > ev.expiresAt) { state.worldEvent = null; if (window.World3D) World3D.clearEventCrate(); return; }
       state.worldEvent = ev;
       if (window.World3D && !World3D.eventCrateMesh) World3D.spawnEventCrate(ev.x, ev.z);
     });
@@ -284,10 +197,7 @@ const NetSync = {
   async claimWorldEventOnce() {
     if (!state.worldEvent) return false;
     if (!this.enabled) { state.worldEvent = null; return true; }
-    const res = await this.db.ref("world/event").transaction(cur => {
-      if (!cur || cur.claimed) return;
-      return { ...cur, claimed: true, claimedBy: state.player.user };
-    });
+    const res = await this.db.ref("world/event").transaction(cur => cur && !cur.claimed ? { ...cur, claimed: true, claimedBy: state.player.user } : undefined);
     return !!(res.committed && res.snapshot.val()?.claimedBy === state.player.user);
   },
 
@@ -296,7 +206,8 @@ const NetSync = {
       const data = snap.val();
       if (!data || !state.started || state.dead) return;
       Object.entries(data).forEach(([k, h]) => {
-        if (h.targetUser === state.player.user && !h.applied) {
+        if (h.targetUser === state.player.user && !h.applied && !this._appliedHits.has(k)) {
+          this._appliedHits.add(k);
           this.db.ref("combatHits/" + k + "/applied").set(true);
           if (state.war.active && h.fromFaction && h.fromFaction === state.player.faction) return;
           if (serverNow() < (state.player.hiddenUntil || 0)) return;
@@ -316,9 +227,7 @@ const NetSync = {
 
   sendCombatHit(targetUser, dmg, weapon) {
     if (!this.enabled || !targetUser) return;
-    this.db.ref("combatHits").push({
-      from: state.player.user, fromFaction: state.player.faction, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow()
-    });
+    this.db.ref("combatHits").push({ from: state.player.user, fromFaction: state.player.faction, targetUser, dmg, weapon, byCop: !!state.player.isPolice, applied: false, ts: serverNow() });
   },
 
   listenFlag() {
@@ -342,6 +251,7 @@ const NetSync = {
       const w = snap.val();
       if (!w) return;
       state.war = { ...state.war, ...w };
+      if (w.winnerFaction && !state.war.active) this.setFlag(w.winnerFaction);
       if (window.Game && Game.updateWarBoard) Game.updateWarBoard();
     });
   },
@@ -355,8 +265,7 @@ const NetSync = {
   listenGovFunds() {
     this.db.ref("world/govFunds").on("value", snap => {
       const g = snap.val();
-      if (!g) return;
-      state.govFunds = { pueblo: Number(g.pueblo || 0), orden: Number(g.orden || 0) };
+      if (g) state.govFunds = { pueblo: Number(g.pueblo || 0), orden: Number(g.orden || 0) };
     });
   },
 
@@ -365,9 +274,7 @@ const NetSync = {
     const delta = Math.round(amount || 0);
     if (!delta) return;
     state.govFunds[side] = Math.max(0, (state.govFunds[side] || 0) + delta);
-    if (this.enabled) {
-      this.db.ref("world/govFunds/" + side).transaction(cur => Math.max(0, (cur || 0) + delta));
-    }
+    if (this.enabled) this.db.ref("world/govFunds/" + side).transaction(cur => Math.max(0, (cur || 0) + delta));
   },
 
   listenHouses() {
@@ -385,8 +292,7 @@ const NetSync = {
 
   async userExists(userKey) {
     if (!this.enabled) return false;
-    const snap = await this.db.ref("users/" + userKey).once("value");
-    return snap.exists();
+    return (await this.db.ref("users/" + userKey).once("value")).exists();
   },
 
   chatRoomId(u1, u2) { return [cleanUser(u1), cleanUser(u2)].sort().join("__"); },
@@ -394,13 +300,11 @@ const NetSync = {
   openPrivateChat(peer) {
     state.activeChatPeer = peer;
     if (!this.enabled) return;
-    const room = this.chatRoomId(state.player.user, peer);
-    const ref = this.db.ref("chats/" + room).limitToLast(30);
+    const ref = this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).limitToLast(30);
     if (this._chatRef && this._chatCb) this._chatRef.off("value", this._chatCb);
     this._chatRef = ref;
     this._chatCb = snap => {
-      const data = snap.val() || {};
-      state.privateMessages = Object.values(data).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      state.privateMessages = Object.values(snap.val() || {}).sort((a, b) => (a.ts || 0) - (b.ts || 0));
       if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "contacts") PhoneUI.render();
     };
     ref.on("value", this._chatCb);
@@ -409,9 +313,7 @@ const NetSync = {
   sendPrivateMsg(peer, text) {
     if (!this.enabled || !peer || !text) return;
     const ts = serverNow();
-    this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).push({
-      from: state.player.user, name: state.player.name, text, ts
-    });
+    this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).push({ from: state.player.user, name: state.player.name, text, ts });
     state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts };
     this.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
