@@ -1,4 +1,180 @@
-/* LÓGICA DEL JUEGO: GUERRA, BÓVEDA, ENERGIZANTES, TANQUE, LLUVIA, ESCONDITES Y RADIO */
+/* LÓGICA DEL JUEGO: GUERRA EN EL PUENTE CON BOTS ARMADOS, BÓVEDA, ENERGIZANTES, TANQUE, LLUVIA, ESCONDITES Y RADIO */
+const BridgeWarEngine = {
+  lastShotAt: {},
+  lastFlagSyncAt: 0,
+
+  isInBridge(x, z) {
+    return (
+      x >= GAME_CONFIG.riverMinX - 2 &&
+      x <= GAME_CONFIG.riverMaxX + 2 &&
+      z >= GAME_CONFIG.bridgeMinZ - 2 &&
+      z <= GAME_CONFIG.bridgeMaxZ + 2
+    );
+  },
+
+  getAlivePlayers() {
+    const list = [];
+    if (state.started && !state.dead && (state.player?.hp || 0) > 0) {
+      list.push({ user: state.player.user || state.playerId, faction: state.player.faction, x: state.player.x, z: state.player.z, isLocal: true });
+    }
+    Object.entries(state.otherPlayers || {}).forEach(([id, p]) => {
+      if (!p || p.dead || (p.hp !== undefined && p.hp <= 0)) return;
+      list.push({ user: p.user || id, faction: p.faction, x: p.x, z: p.z, isLocal: false });
+    });
+    return list;
+  },
+
+  getAllWarBots() {
+    const list = [];
+    (World3D.armyBots || []).forEach((b, i) => {
+      if (!b || b.dead || !b.mesh) return;
+      list.push({ id: "army_" + (b.id || i), kind: "army", faction: b.faction || (b.homeX < 0 ? "pueblo" : "orden"), ref: b });
+    });
+    (World3D.policeBots || []).forEach((b, i) => {
+      if (!b || b.dead || !b.mesh) return;
+      const faction = b.faction || (b.city || (b.mesh.position.x < 0 ? "pueblo" : "orden"));
+      list.push({ id: "pol_" + (b.id || i), kind: "police", faction, ref: b });
+    });
+    (World3D.npcs || []).forEach((b, i) => {
+      if (!b || b.dead || b.inTaxi || !b.mesh) return;
+      const faction = b.faction || (b.baseX < 0 ? "pueblo" : "orden");
+      list.push({ id: "npc_" + (b.id || i), kind: "npc", faction, ref: b });
+    });
+    return list;
+  },
+
+  claimFlagByPlayer() {
+    const faction = state.player.faction;
+    if (!state.war.active) {
+      NetSync.setFlag(faction);
+      SoundFX.coin();
+      showToast("🚩 ¡Bandera reclamada!");
+      return;
+    }
+    state.war.flagLockedByPlayer = { user: state.player.user || state.playerId, faction };
+    state.bridgeFlag = faction;
+    NetSync.setFlag(faction);
+    NetSync.saveWar({ ...state.war, flagLockedByPlayer: state.war.flagLockedByPlayer, winnerFaction: faction });
+    SoundFX.coin();
+    showToast(`🚩 ¡${state.player.name} bloqueó la bandera para ${faction.toUpperCase()}!`);
+  },
+
+  update(dt, totalGameHours) {
+    if (!state.war.active) return;
+
+    const bots = this.getAllWarBots();
+    const players = this.getAlivePlayers();
+    const now = performance.now();
+
+    let puebloInBridge = 0;
+    let ordenInBridge = 0;
+
+    for (const bot of bots) {
+      const m = bot.ref.mesh;
+      const bx = m.position.x, bz = m.position.z;
+      if (this.isInBridge(bx, bz)) {
+        if (bot.faction === "pueblo") puebloInBridge++;
+        else ordenInBridge++;
+      }
+
+      // Todos los bots corren hacia el puente durante la guerra
+      const sideSign = bot.faction === "pueblo" ? -1 : 1;
+      const seed = bot.id.charCodeAt(bot.id.length - 1) || 1;
+      const targetX = sideSign * (2.5 + (seed % 5) * 1.4);
+      const targetZ = ((seed * 7) % 15) - 7;
+      const dx = targetX - bx, dz = targetZ - bz;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 1.8) {
+        const speed = bot.kind === "army" ? 5.6 : bot.kind === "police" ? 5.2 : 4.6;
+        m.position.x += (dx / dist) * speed * dt;
+        m.position.z += (dz / dist) * speed * dt;
+        m.rotation.y = Math.atan2(dx, dz);
+        World3D.animateHumanoid(m, speed, dt);
+      }
+
+      // Buscar rival más cercano para disparar con pistola
+      let best = null, bestDist = 30;
+      for (const other of bots) {
+        if (other.faction === bot.faction || other.ref.dead) continue;
+        const d = Math.hypot(other.ref.mesh.position.x - bx, other.ref.mesh.position.z - bz);
+        if (d < bestDist) { bestDist = d; best = { type: "bot", target: other, x: other.ref.mesh.position.x, z: other.ref.mesh.position.z }; }
+      }
+      for (const pl of players) {
+        if (pl.faction === bot.faction) continue;
+        const d = Math.hypot(pl.x - bx, pl.z - bz);
+        if (d < bestDist) { bestDist = d; best = { type: "player", target: pl, x: pl.x, z: pl.z }; }
+      }
+
+      if (best) {
+        m.rotation.y = Math.atan2(best.x - bx, best.z - bz);
+        const cd = 850 + (seed % 5) * 160;
+        if (now - (this.lastShotAt[bot.id] || 0) >= cd) {
+          this.lastShotAt[bot.id] = now;
+          const distMe = Math.hypot(bx - state.player.x, bz - state.player.z);
+          const vol = SoundFX.volForDist(distMe, 65);
+          if (vol > 0.02) SoundFX.shot(vol * 0.65);
+          World3D.spawnTracer(bx, bz, m.rotation.y, false);
+          state.war.lastAttackGameHours = totalGameHours;
+
+          if (best.type === "bot") {
+            best.target.ref.hp = (best.target.ref.hp ?? 100) - 9;
+            if (best.target.ref.hp <= 0) {
+              best.target.ref.dead = true;
+              best.target.ref.respawnAt = serverNow() + 9000;
+              best.target.ref.mesh.visible = false;
+            }
+          } else if (best.type === "player" && best.target.isLocal && !state.player.inTank) {
+            state.player.hp = Math.max(0, state.player.hp - 7);
+            if (state.player.hp <= 0) Game.triggerDeath("hospital");
+          }
+        }
+      }
+    }
+
+    // Reaparición rápida de bots caídos en guerra para mantener el combate vivo
+    const sNow = serverNow();
+    [...(World3D.policeBots || []), ...(World3D.npcs || []), ...(World3D.armyBots || [])].forEach(b => {
+      if (b.dead && b.respawnAt && sNow >= b.respawnAt) {
+        b.dead = false;
+        b.hp = 100;
+        b.mesh.visible = true;
+        b.mesh.position.set(b.homeX ?? b.baseX ?? (b.faction === "orden" ? 45 : -45), 0, b.homeZ ?? 0);
+      }
+    });
+
+    // Regla de bandera: mayoría de bots vs. bloqueo por jugador real
+    const lock = state.war.flagLockedByPlayer;
+    let nextFlag = state.bridgeFlag;
+    if (lock) {
+      const aliveOfLock = players.filter(p => p.faction === lock.faction).length;
+      const rival = lock.faction === "pueblo" ? "orden" : "pueblo";
+      const rivalBots = rival === "pueblo" ? puebloInBridge : ordenInBridge;
+      const lockBots = lock.faction === "pueblo" ? puebloInBridge : ordenInBridge;
+      if (aliveOfLock === 0 && rivalBots > lockBots) {
+        state.war.flagLockedByPlayer = null;
+        nextFlag = rival;
+      } else {
+        nextFlag = lock.faction;
+      }
+    } else {
+      if (puebloInBridge > ordenInBridge) nextFlag = "pueblo";
+      else if (ordenInBridge > puebloInBridge) nextFlag = "orden";
+    }
+
+    if (nextFlag !== state.bridgeFlag) {
+      state.bridgeFlag = nextFlag;
+      state.war.winnerFaction = nextFlag;
+      World3D.updateFlagVisual();
+      if (state.isHost && now - this.lastFlagSyncAt > 1200) {
+        this.lastFlagSyncAt = now;
+        NetSync.setFlag(nextFlag);
+        NetSync.saveWar({ ...state.war, winnerFaction: nextFlag });
+      }
+    }
+  }
+};
+
 const AuthUI = {
   mode: "login", faction: "pueblo", gender: "hombre",
   switchTab(mode) {
@@ -130,8 +306,7 @@ const PhoneUI = {
     SoundFX.ensure();
     SoundFX.playRadioStation(idx, sameStation);
     const st = RADIO_STATIONS[idx] || RADIO_STATIONS[0];
-    const jumpIdx = (state.radioJumpIndex?.[st.id] || 0) + 1;
-    showToast(`📻 ${st.name}${st.offsets?.length > 1 ? ` · salto #${jumpIdx}` : ""}`);
+    showToast(`📻 ${st.name}`);
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     this.render();
   },
@@ -935,7 +1110,9 @@ const Game = {
         onWin: () => { enter(); showToast("🚗 Carro robado en tiempo real"); },
         onLose: () => { this.setWanted(); SoundFX.alert(); showToast("🚨 ¡Alarma!"); }
       });
-    } else if (t.type === "flag") { NetSync.setFlag(state.player.faction); SoundFX.coin(); showToast("🚩 ¡Bandera reclamada!"); }
+    } else if (t.type === "flag") {
+      BridgeWarEngine.claimFlagByPlayer();
+    }
   },
   buyCar(price, color) {
     if (state.player.ownedCar || state.player.garagedCar) return showToast("Solo puedes tener 1 carro.");
@@ -985,7 +1162,8 @@ const Game = {
     const gameHours = (serverNow() / 1000) * 0.0018 * 24;
     if (state.war.active) {
       const idleLeft = Math.max(0, GAME_CONFIG.warIdleEndGameHours - (gameHours - (state.war.lastAttackGameHours || gameHours)));
-      el.textContent = `⚔️ GUERRA ACTIVA · Tregua en ${idleLeft.toFixed(1)}h · 🚩 ${state.bridgeFlag.toUpperCase()}`;
+      const lockTxt = state.war.flagLockedByPlayer ? " 🔒" : "";
+      el.textContent = `⚔️ GUERRA ACTIVA · Tregua en ${idleLeft.toFixed(1)}h · 🚩 ${state.bridgeFlag.toUpperCase()}${lockTxt}`;
     } else {
       const nextIn = Math.max(0, GAME_CONFIG.warCycleGameHours - (gameHours % GAME_CONFIG.warCycleGameHours));
       el.textContent = `🕊️ Próxima guerra: ${nextIn.toFixed(1)}h · 🚩 ${state.bridgeFlag.toUpperCase()}`;
@@ -1117,15 +1295,17 @@ function animate(now) {
         lastTriggeredDay: state.dayIndex,
         startedAtGameHours: totalGameHours,
         lastAttackGameHours: totalGameHours,
-        bridgeBreachedBy: null
+        bridgeBreachedBy: null,
+        flagLockedByPlayer: null,
+        winnerFaction: null
       });
       NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "⚔️ ¡Comenzó la guerra periódica por el puente y la bandera!" });
     } else if (state.war.active && totalGameHours - (state.war.lastAttackGameHours || totalGameHours) >= GAME_CONFIG.warIdleEndGameHours) {
-      NetSync.saveWar({ ...state.war, active: false, bridgeBreachedBy: null });
-      NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "🕊️ La guerra terminó por tregua (1h del juego sin ataques)." });
+      const winner = state.war.winnerFaction || state.bridgeFlag || "libre";
+      NetSync.saveWar({ ...state.war, active: false, bridgeBreachedBy: null, flagLockedByPlayer: null });
+      NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: `🕊️ Terminó la guerra. Bandera/ganador: ${winner.toUpperCase()}.` });
     }
 
-    // Publicaciones periódicas de presidentes (El Profe y Abele)
     if (state.dayIndex !== state.lastPresidentPostDay) {
       state.lastPresidentPostDay = state.dayIndex;
       NetSync.publishPost({ author: "El Profe", faction: "pueblo", verified: true, type: "user", scope: "global", text: "🟡 Pueblo: ¡Defiendan el puente y paguen impuestos para las obras!" });
@@ -1328,7 +1508,6 @@ function animate(now) {
 
   World3D.interpolateOtherPlayers(dt);
   const playerCity = state.player.x < 0 ? "pueblo" : "orden";
-  const isWanted = sNow < (state.player.wantedUntil || 0) && !isHidden;
 
   if (state.isHost) {
     World3D.traffic.forEach(c => {
@@ -1346,34 +1525,24 @@ function animate(now) {
       if (pc.mesh.position.x >= pc.maxX) { pc.mesh.position.x = pc.maxX; pc.dir = -1; }
       pc.mesh.rotation.y = pc.dir === 1 ? 0 : Math.PI;
     });
-    World3D.npcs.forEach(n => {
-      if (n.dead || n.inTaxi) return;
-      n.mesh.position.x += n.dir * 1.6 * dt;
-      if (Math.abs(n.mesh.position.x - n.baseX) > 6) n.dir *= -1;
-      n.mesh.rotation.y = n.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      World3D.animateHumanoid(n.mesh, 3.2, dt);
-    });
+    if (!state.war.active) {
+      World3D.npcs.forEach(n => {
+        if (n.dead || n.inTaxi) return;
+        n.mesh.position.x += n.dir * 1.6 * dt;
+        if (Math.abs(n.mesh.position.x - n.baseX) > 6) n.dir *= -1;
+        n.mesh.rotation.y = n.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        World3D.animateHumanoid(n.mesh, 3.2, dt);
+      });
+    }
     if (now - Game.lastHostPush > GAME_CONFIG.netHostMs) { Game.lastHostPush = now; NetSync.pushEntities(); }
     if (now - Game.lastEventCheck > 180000) { Game.lastEventCheck = now; if (!state.worldEvent) NetSync.spawnWorldEvent(); }
   }
 
-  // Durante la guerra, todos los bots de bando salen a pelear hacia el puente sin fuego amigo
-  World3D.armyBots.forEach(a => {
-    if (state.war.active) {
-      const targetX = a.faction === "pueblo" ? -3 : 3;
-      const dx = targetX - a.mesh.position.x, dz = state.player.z - a.mesh.position.z;
-      const d = Math.hypot(dx, dz) || 1;
-      a.mesh.position.x += (dx / d) * 4.5 * dt;
-      a.mesh.position.z += Math.sin(now * 0.002 + a.homeZ) * 2.2 * dt;
-      if (!isHidden && state.player.faction !== a.faction && Math.hypot(state.player.x - a.mesh.position.x, state.player.z - a.mesh.position.z) < 4.5 && state.armyHitCd <= 0) {
-        state.armyHitCd = 1.2;
-        const dmg = state.player.inTank ? 4 : 14;
-        state.player.hp = Math.max(0, state.player.hp - dmg);
-        Game.registerWarAttack(a.faction, a.faction);
-        showToast(`⚔️ ¡Ejército rival te atacó en guerra! (-${dmg} HP)`);
-        if (state.player.hp <= 0) Game.triggerDeath("hospital");
-      }
-    } else {
+  // Motor de Guerra en el Puente (todos los bots armados con pistola solo en guerra)
+  if (state.war.active) {
+    BridgeWarEngine.update(dt, totalGameHours);
+  } else {
+    World3D.armyBots.forEach(a => {
       const inEnemyCity = playerCity !== state.player.faction;
       const d = Math.hypot(state.player.x - a.mesh.position.x, state.player.z - a.mesh.position.z);
       if (!isHidden && inEnemyCity && a.faction === playerCity && d < 28 && d < 4.2 && state.armyHitCd <= 0) {
@@ -1384,9 +1553,9 @@ function animate(now) {
       a.mesh.position.x += (a.homeX - a.mesh.position.x) * 2.5 * dt;
       a.mesh.position.z += a.dir * 1.4 * dt;
       if (Math.abs(a.mesh.position.z - a.homeZ) > 2.2) a.dir *= -1;
-    }
-    World3D.animateHumanoid(a.mesh, 4.5, dt);
-  });
+      World3D.animateHumanoid(a.mesh, 4.5, dt);
+    });
+  }
 
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
 
