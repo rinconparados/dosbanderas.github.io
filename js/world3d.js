@@ -387,12 +387,20 @@ window.World3D = {
       { kind: "empty_lot", label: "Lote Pueblo", price: 135000 }
     ]);
 
-    this.buildBuilding(-100, -124, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
+    // Ley de oro: cuadra del Mercado Clandestino completa con 6 espacios (sin cuadra vacía)
+    this.buildBlock6(-89, -115, "p_bm", [
+      { kind: "building", id: "black_market", label: "Clandestino (Nv 6+)", emoji: "🕶️", type: "illegal", color: 0x18181b, h: 3.8 },
+      { kind: "empty_lot", label: "Lote Norte", price: 150000 },
+      { kind: "bot_work", label: "Obra Norte", price: 165000 },
+      { kind: "built_house", label: "Casa Norte", price: 190000 },
+      { kind: "empty_lot", label: "Lote Norte", price: 150000 },
+      { kind: "bot_work", label: "Obra Norte", price: 165000 }
+    ]);
 
     const puebloOuterBlocks = [
       [-89, -23, "p_out_w1"], [-89, 23, "p_out_w2"], [-47, 23, "p_out_c2"],
       [-131, -69, "p_out_w3"], [-131, -23, "p_out_w4"], [-131, 23, "p_out_w5"], [-131, 69, "p_out_w6"],
-      [-47, -115, "p_out_n1"], [-89, -115, "p_out_n2"], [-131, -115, "p_out_n3"],
+      [-47, -115, "p_out_n1"], [-131, -115, "p_out_n3"],
       [-47, 115, "p_out_s1"], [-89, 115, "p_out_s2"], [-131, 115, "p_out_s3"]
     ];
     puebloOuterBlocks.forEach(([bx, bz, pfx], idx) => {
@@ -530,7 +538,7 @@ window.World3D = {
       const mesh = this.createAnimalMesh("cow", 0xf8fafc);
       mesh.position.set(x, 0, z);
       this.scene.add(mesh);
-      const cowObj = { id: `cow_${i}`, mesh, homeX: x, homeZ: z, dir: 1, tied: false, busy: false };
+      const cowObj = { id: `cow_${i}`, mesh, homeX: x, homeZ: z, dir: 1, tied: false, busy: false, hp: 75, dead: false, respawnAt: 0 };
       this.cows.push(cowObj);
       this.places.push({ id: `cow_${i}`, label: "Vaca (Ordeñar / Cuerda)", emoji: "🐄", type: "cow", cowRef: cowObj, x, z, radius: 5.2 });
     });
@@ -555,7 +563,7 @@ window.World3D = {
       const mesh = this.createAnimalMesh(a.type, a.col);
       mesh.position.set(a.x, 0, a.z);
       this.scene.add(mesh);
-      this.forestAnimals.push({ id: `fa_${i}`, type: a.type, mesh, homeX: a.x, homeZ: a.z, dir: i % 2 === 0 ? 1 : -1 });
+      this.forestAnimals.push({ id: `fa_${i}`, type: a.type, mesh, homeX: a.x, homeZ: a.z, dir: i % 2 === 0 ? 1 : -1, hp: 55, dead: false, respawnAt: 0 });
     });
   },
 
@@ -654,7 +662,7 @@ window.World3D = {
     const mesh = this.createCarMesh(gc.color || 0xef4444, !!gc.neon);
     mesh.position.set(gc.x, 0, gc.z); mesh.rotation.y = gc.rotY || 0;
     this.scene.add(mesh);
-    this.traffic.push({ id: "garage_" + state.player.user, mesh, dir: 1, speed: 0, parked: true, color: gc.color || 0xef4444, saved: true });
+    this.traffic.push({ id: "garage_" + state.player.user, mesh, axis: "x", dir: 1, speed: 0, parked: true, color: gc.color || 0xef4444, saved: true });
   },
 
   spawnEventCrate(x, z) {
@@ -753,13 +761,11 @@ window.World3D = {
     const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 2.3, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.5; roof.rotation.y = Math.PI / 4;
     roof.visible = (kind === "built_house"); g.add(roof);
 
-    // Nivel 2: 2.º piso + balcón
     const floor2 = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.6, 5.4), new THREE.MeshLambertMaterial({ color: 0xfde68a }));
     floor2.position.y = 4.5; floor2.visible = false; g.add(floor2);
     const balcony = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 1.2), new THREE.MeshLambertMaterial({ color: 0x334155 }));
     balcony.position.set(0, 3.6, 3.1); balcony.visible = false; g.add(balcony);
 
-    // Nivel 3: blindaje + alarma + torreta/arma en el techo
     const bunkerArmor = new THREE.Mesh(new THREE.BoxGeometry(6.7, 5.9, 5.7), new THREE.MeshLambertMaterial({ color: 0x334155, transparent: true, opacity: 0.35 }));
     bunkerArmor.position.y = 3.1; bunkerArmor.visible = false; g.add(bunkerArmor);
 
@@ -774,7 +780,6 @@ window.World3D = {
     const alarmBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     alarmBeacon.position.set(2.8, 5.9, 2.2); alarmBeacon.visible = false; g.add(alarmBeacon);
 
-    // Efecto de incendio
     const fireMesh = new THREE.Mesh(
       new THREE.ConeGeometry(3.4, 5.8, 7),
       new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.78 })
@@ -864,7 +869,7 @@ window.World3D = {
     return g;
   },
 
-  animateHumanoid(mesh, speed, dt, actionMode = null, carryingSpeaker = false) {
+  animateHumanoid(mesh, speed, dt, actionMode = null, carryingSpeaker = false, attackAnim = 0, weaponMode = "punch") {
     if (!mesh || !mesh.userData) return;
     const { armL, armR, legL, legR } = mesh.userData;
     mesh.userData.walkPhase = (mesh.userData.walkPhase || 0) + dt * (actionMode ? 8.5 : (speed > 10 ? 7.5 : 4.8));
@@ -897,6 +902,19 @@ window.World3D = {
         armR.rotation.x *= 0.82;
         legL.rotation.x *= 0.82; legR.rotation.x *= 0.82;
       }
+    }
+
+    if (attackAnim > 0) {
+      const curve = Math.sin(Math.min(1, attackAnim) * Math.PI);
+      if (weaponMode === "gun") {
+        armR.rotation.x = -Math.PI / 2 - curve * 0.32;
+        armR.position.z = curve * 0.22;
+      } else {
+        armR.rotation.x = -1.55 * curve;
+        armR.position.z = curve * 0.52;
+      }
+    } else {
+      armR.position.z = 0;
     }
   },
 
@@ -961,22 +979,29 @@ window.World3D = {
   },
 
   buildTraffic() {
-    [
-      { id: "car_0", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
-      { id: "car_1", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_2", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
-      { id: "car_3", x: 85,   dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false },
-      { id: "car_4", x: 140,  dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false },
-      { id: "car_5", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_6", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
-      { id: "car_7", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false }
-    ].forEach(c => {
+    const specs = [
+      // Avenida / Calles (E-O, ambos sentidos)
+      { id: "car_0", axis: "x", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
+      { id: "car_1", axis: "x", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
+      { id: "car_2", axis: "x", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
+      { id: "car_3", axis: "x", x: 85,   dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false },
+      { id: "car_4", axis: "x", x: 140,  dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false },
+      { id: "car_5", axis: "x", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
+      { id: "car_6", axis: "x", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
+      { id: "car_7", axis: "x", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false },
+      // Carreras (N-S, ambos sentidos)
+      { id: "car_8",  axis: "z", x: -66.2, dir: 1,  z: -115, color: 0xf97316, isTaxi: false },
+      { id: "car_9",  axis: "z", x: -69.8, dir: -1, z: 115,  color: 0x06b6d4, isTaxi: true },
+      { id: "car_10", axis: "z", x: 66.2,  dir: 1,  z: -115, color: 0x8b5cf6, isTaxi: false },
+      { id: "car_11", axis: "z", x: 69.8,  dir: -1, z: 115,  color: 0xec4899, isTaxi: true }
+    ];
+    specs.forEach(c => {
       const mesh = this.createCarMesh(c.color, false, false, c.isTaxi);
       mesh.position.set(c.x, 0, c.z);
-      mesh.rotation.y = c.dir === 1 ? 0 : Math.PI;
+      mesh.rotation.y = c.axis === "x" ? (c.dir === 1 ? 0 : Math.PI) : (c.dir === 1 ? -Math.PI / 2 : Math.PI / 2);
       this.scene.add(mesh);
       this.traffic.push({
-        id: c.id, mesh, dir: c.dir, laneZ: c.z, speed: c.isTaxi ? 11 : 12,
+        id: c.id, mesh, axis: c.axis, dir: c.dir, laneX: c.x, laneZ: c.z, speed: c.isTaxi ? 11 : 12,
         parked: false, color: c.color, driver: null,
         isTaxi: c.isTaxi, taxiStopTimer: 0, passengerBot: null
       });
@@ -1024,16 +1049,17 @@ window.World3D = {
 
   buildBridgeArmy() {
     [
-      { x: -13, z: -4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
-      { x: -13, z: 4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
-      { x: 13, z: -4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: 1 },
-      { x: 13, z: 4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: -1 }
+      { id: "army_0", x: -13, z: -4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
+      { id: "army_1", x: -13, z: 4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
+      { id: "army_2", x: 13, z: -4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: 1 },
+      { id: "army_3", x: 13, z: 4.5, faction: "orden", homeCity: "orden", minX: 12, maxX: 24, label: "⚔️ Ejército Orden", col: 0x1e3a8a, cap: 0x3b82f6, dir: -1 }
     ].forEach(a => {
       const m = this.createHumanoid(a.col, false, a.cap);
       m.position.set(a.x, 0, a.z);
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
       this.armyBots.push({
+        id: a.id, hp: 140, dead: false, respawnAt: 0,
         mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, homeCity: a.homeCity,
         minX: a.minX, maxX: a.maxX, label: a.label, dir: a.dir, hitCd: 0
       });
@@ -1057,6 +1083,7 @@ window.World3D = {
         this.scene.remove(this.otherMeshes[id]);
         delete this.otherMeshes[id];
         delete this.otherTargets[id];
+        delete state.otherAttackUntil[id];
       }
       if (this.otherDogMeshes[id] && (!data[id] || !data[id].hasDog)) {
         this.scene.remove(this.otherDogMeshes[id]);
@@ -1091,6 +1118,7 @@ window.World3D = {
 
   interpolateOtherPlayers(dt) {
     const factor = Math.min(1, dt * 14);
+    const now = serverNow();
     Object.entries(this.otherTargets).forEach(([id, p]) => {
       const m = this.otherMeshes[id];
       if (!m) return;
@@ -1100,7 +1128,8 @@ window.World3D = {
       m.rotation.y = p.rotY || 0;
       m.visible = !p.carId && !p.tank;
       this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
-      this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk);
+      const atkRem = Math.max(0, ((state.otherAttackUntil[id] || state.otherAttackUntil[p.user] || 0) - now) / 280);
+      this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk, atkRem, "gun");
 
       const tm = this.otherTankMeshes[id];
       if (tm) {
