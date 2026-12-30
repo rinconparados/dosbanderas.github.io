@@ -387,7 +387,6 @@ window.World3D = {
       { kind: "empty_lot", label: "Lote Pueblo", price: 135000 }
     ]);
 
-    // Ley de oro: cuadra del Mercado Clandestino completa con 6 espacios (sin cuadra vacía)
     this.buildBlock6(-89, -115, "p_bm", [
       { kind: "building", id: "black_market", label: "Clandestino (Nv 6+)", emoji: "🕶️", type: "illegal", color: 0x18181b, h: 3.8 },
       { kind: "empty_lot", label: "Lote Norte", price: 150000 },
@@ -464,6 +463,7 @@ window.World3D = {
   createAnimalMesh(type, color) {
     const g = new THREE.Group();
     const mat = new THREE.MeshLambertMaterial({ color });
+    const legs = [];
     if (type === "dog") {
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.48, 1.1), mat); body.position.y = 0.62;
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.42, 0.45), mat); head.position.set(0, 0.92, 0.65);
@@ -472,7 +472,7 @@ window.World3D = {
       const earR = earL.clone(); earR.position.x = 0.18;
       const legGeo = new THREE.BoxGeometry(0.14, 0.42, 0.14);
       [[-0.18, 0.4], [0.18, 0.4], [-0.18, -0.4], [0.18, -0.4]].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(legGeo, mat); leg.position.set(lx, 0.21, lz); g.add(leg);
+        const leg = new THREE.Mesh(legGeo, mat); leg.position.set(lx, 0.21, lz); g.add(leg); legs.push(leg);
       });
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.36, 0.1), mat); tail.position.set(0, 0.88, -0.58); tail.rotation.x = -0.5;
       g.add(body, head, earL, earR, tail);
@@ -485,7 +485,7 @@ window.World3D = {
       const aR = aL.clone(); aR.position.x = 0.18; aR.rotation.z = -0.35;
       const legGeo = new THREE.BoxGeometry(0.16, 0.85, 0.16);
       [[-0.24, 0.6], [0.24, 0.6], [-0.24, -0.6], [0.24, -0.6]].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(legGeo, mat); leg.position.set(lx, 0.42, lz); g.add(leg);
+        const leg = new THREE.Mesh(legGeo, mat); leg.position.set(lx, 0.42, lz); g.add(leg); legs.push(leg);
       });
       g.add(body, neck, head, aL, aR);
     } else if (type === "sheep") {
@@ -493,7 +493,7 @@ window.World3D = {
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.48), new THREE.MeshLambertMaterial({ color: 0x1f2937 })); head.position.set(0, 1.05, 0.82);
       const legGeo = new THREE.BoxGeometry(0.16, 0.5, 0.16);
       [[-0.28, 0.45], [0.28, 0.45], [-0.28, -0.45], [0.28, -0.45]].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(legGeo, new THREE.MeshLambertMaterial({ color: 0x1f2937 })); leg.position.set(lx, 0.25, lz); g.add(leg);
+        const leg = new THREE.Mesh(legGeo, new THREE.MeshLambertMaterial({ color: 0x1f2937 })); leg.position.set(lx, 0.25, lz); g.add(leg); legs.push(leg);
       });
       g.add(body, head);
     } else {
@@ -502,7 +502,7 @@ window.World3D = {
       const legGeo = new THREE.BoxGeometry(0.28, 0.85, 0.28);
       const legMat = new THREE.MeshLambertMaterial({ color: type === "cow" ? 0x1f2937 : 0x090d16 });
       [[-0.45, 0.75], [0.45, 0.75], [-0.45, -0.75], [0.45, -0.75]].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(legGeo, legMat); leg.position.set(lx, 0.42, lz); g.add(leg);
+        const leg = new THREE.Mesh(legGeo, legMat); leg.position.set(lx, 0.42, lz); g.add(leg); legs.push(leg);
       });
       if (type === "cow") {
         const spotMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
@@ -516,7 +516,20 @@ window.World3D = {
       }
       g.add(body, head);
     }
+    g.userData = { legs, walkPhase: Math.random() * Math.PI * 2 };
     return g;
+  },
+
+  animateAnimal(mesh, moving, dt) {
+    if (!mesh || !mesh.userData || !mesh.userData.legs) return;
+    const ud = mesh.userData;
+    ud.walkPhase = (ud.walkPhase || 0) + dt * (moving ? 9.5 : 0);
+    const s = moving ? Math.sin(ud.walkPhase) * 0.45 : 0;
+    const legs = ud.legs;
+    if (legs[0]) legs[0].rotation.x = s;
+    if (legs[1]) legs[1].rotation.x = -s;
+    if (legs[2]) legs[2].rotation.x = -s;
+    if (legs[3]) legs[3].rotation.x = s;
   },
 
   buildAnimals() {
@@ -980,7 +993,6 @@ window.World3D = {
 
   buildTraffic() {
     const specs = [
-      // Avenida / Calles (E-O, ambos sentidos)
       { id: "car_0", axis: "x", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
       { id: "car_1", axis: "x", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
       { id: "car_2", axis: "x", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
@@ -989,7 +1001,6 @@ window.World3D = {
       { id: "car_5", axis: "x", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
       { id: "car_6", axis: "x", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
       { id: "car_7", axis: "x", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false },
-      // Carreras (N-S, ambos sentidos)
       { id: "car_8",  axis: "z", x: -66.2, dir: 1,  z: -115, color: 0xf97316, isTaxi: false },
       { id: "car_9",  axis: "z", x: -69.8, dir: -1, z: 115,  color: 0x06b6d4, isTaxi: true },
       { id: "car_10", axis: "z", x: 66.2,  dir: 1,  z: -115, color: 0x8b5cf6, isTaxi: false },
@@ -1128,7 +1139,9 @@ window.World3D = {
       m.rotation.y = p.rotY || 0;
       m.visible = !p.carId && !p.tank;
       this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
-      const atkRem = Math.max(0, ((state.otherAttackUntil[id] || state.otherAttackUntil[p.user] || 0) - now) / 280);
+      const userKey = p.user ? "u_" + cleanUser(p.user) : "";
+      const atkUntil = Math.max(state.otherAttackUntil[id] || 0, (userKey && state.otherAttackUntil[userKey]) || 0);
+      const atkRem = Math.max(0, (atkUntil - now) / 280);
       this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk, atkRem, "gun");
 
       const tm = this.otherTankMeshes[id];
@@ -1141,9 +1154,13 @@ window.World3D = {
 
       const dm = this.otherDogMeshes[id];
       if (dm) {
-        dm.position.x += ((p.x + 1.6) - dm.position.x) * Math.min(1, dt * 6);
-        dm.position.z += ((p.z + 1.6) - dm.position.z) * Math.min(1, dt * 6);
-        dm.rotation.y = p.rotY || 0;
+        const ddx = (p.x + 1.6) - dm.position.x;
+        const ddz = (p.z + 1.6) - dm.position.z;
+        const dDist = Math.hypot(ddx, ddz);
+        dm.position.x += ddx * Math.min(1, dt * 6);
+        dm.position.z += ddz * Math.min(1, dt * 6);
+        if (dDist > 0.25) dm.rotation.y = Math.atan2(ddx, ddz);
+        this.animateAnimal(dm, dDist > 0.25, dt);
       }
     });
   },
