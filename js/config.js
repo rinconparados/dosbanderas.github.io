@@ -1,3 +1,4 @@
+/* CONFIGURACIÓN GLOBAL, ESTADO, RELOJ DE SERVIDOR Y SISTEMA DE AUDIO ESPACIAL */
 const GAME_CONFIG = {
   worldHalf: 200,
   riverMinX: -12,
@@ -134,21 +135,31 @@ const state = {
   lastPresidentPostDay: -1,
   lastTollCrossedSide: null,
   war: {
-    active: false,
+    active: true,
+    lastTriggeredDay: -1,
     startedAtGameHours: 0,
     lastAttackGameHours: 0,
     nextWarGameHours: 24,
     bridgeBreachedBy: null,
     attackerFaction: null,
     flagLockedByPlayer: null,
-    winnerFaction: null,
-    loserFaction: null
+    winnerFaction: null
   },
   govFunds: { pueblo: 120000, orden: 120000 },
   burningHouses: {},
   otherAttackUntil: {},
   lastSentPos: { x: 0, z: 0, r: 0, chat: "", chatTs: 0, car: "", tank: 0, dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0, rStart: 0 },
-  remoteEntities: { cars: {}, policeCars: {}, policeBots: {}, armyBots: {}, npcs: {}, cows: {}, bulls: {}, dogs: {}, forestAnimals: {} },
+  remoteEntities: {
+    cars: {},
+    policeCars: {},
+    policeBots: {},
+    armyBots: {},
+    npcs: {},
+    cows: {},
+    bulls: {},
+    dogs: {},
+    forestAnimals: {}
+  },
   player: {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
     verified: false, isPolice: false,
@@ -248,14 +259,16 @@ function showToast(msg, ms = 2800) {
 const SoundFX = {
   ctx: null, _step: 0, _lastBeat: 0, _audioEl: null, _activeSrc: null, _fallbackSynth: false,
   _sirenAudio: null, _sirenSynthOsc: null, _sirenSynthGain: null, _sirenSynthLfo: null,
-  _hornAudio: null, _hornSynth: null, _hornGain: null, _shotAudio: null, _noiseBuffer: null,
+  _hornAudio: null, _hornSynth: null, _hornGain: null, _shotAudio: null, _noiseBuffer: null, _honkPulseTimer: null,
+
   ensure() {
     if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
     if (!this._noiseBuffer && this.ctx) {
-      const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * 0.4), this.ctx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const length = Math.floor(this.ctx.sampleRate * 0.4);
+      const buf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
       this._noiseBuffer = buf;
     }
   },
@@ -272,7 +285,8 @@ const SoundFX = {
       o.type = type; o.frequency.value = freq;
       g.gain.setValueAtTime(0.06 * Math.min(1, vol), this.ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
-      o.connect(g); g.connect(this.ctx.destination); o.start(); o.stop(this.ctx.currentTime + dur);
+      o.connect(g); g.connect(this.ctx.destination);
+      o.start(); o.stop(this.ctx.currentTime + dur);
     } catch (_) {}
   },
   coin(vol = 1) { this.play(880, 0.07, "triangle", vol); setTimeout(() => this.play(1180, 0.1, "triangle", vol), 60); },
@@ -280,16 +294,17 @@ const SoundFX = {
   hit(vol = 1) { this.play(120, 0.22, "square", vol); },
   bark(vol = 1) { this.play(420, 0.07, "square", vol); setTimeout(() => this.play(340, 0.09, "square", vol), 90); },
   moo(vol = 1) { this.play(135, 0.38, "sawtooth", vol * 0.55); setTimeout(() => this.play(110, 0.25, "sawtooth", vol * 0.4), 180); },
+
   shot(vol = 1) {
     if (vol <= 0.02) return;
     const src = GAME_CONFIG.audio?.shotSrc;
     if (src) {
       try {
         if (!this._shotAudio) { this._shotAudio = new Audio(src); this._shotAudio.preload = "auto"; }
-        this._shotAudio.pause();
-        this._shotAudio.currentTime = 0;
-        this._shotAudio.volume = Math.min(1, Math.max(0.05, vol));
-        this._shotAudio.play().catch(() => this._synthShot(vol));
+        const clone = this._shotAudio.cloneNode();
+        clone.volume = Math.min(1, Math.max(0.05, vol));
+        clone.playbackRate = 0.96 + Math.random() * 0.08;
+        clone.play().catch(() => this._synthShot(vol));
         return;
       } catch (_) {}
     }
@@ -343,12 +358,17 @@ const SoundFX = {
         osc1.type = "sawtooth"; osc2.type = "square"; osc1.frequency.value = 392; osc2.frequency.value = 493.88;
         filter.type = "lowpass"; filter.frequency.value = 1450; gain.gain.value = 0.0001;
         osc1.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
-        osc1.start(now); osc2.start(now); this._hornSynth = [osc1, osc2]; this._hornGain = gain;
+        osc1.start(now); osc2.start(now);
+        this._hornSynth = [osc1, osc2]; this._hornGain = gain;
       }
       this._hornGain.gain.setTargetAtTime(0.14 * vol, now, 0.02);
     } catch (_) {}
   },
-  honk(vol = 1) { this.setHornHold(true, vol); clearTimeout(this._honkPulseTimer); this._honkPulseTimer = setTimeout(() => this.setHornHold(false), 260); },
+  honk(vol = 1) {
+    this.setHornHold(true, vol);
+    clearTimeout(this._honkPulseTimer);
+    this._honkPulseTimer = setTimeout(() => this.setHornHold(false), 260);
+  },
   tickSiren(vol = 0) {
     if (vol <= 0.03) {
       if (this._sirenAudio && !this._sirenAudio.paused) this._sirenAudio.volume = 0;
@@ -375,7 +395,8 @@ const SoundFX = {
         const osc = this.ctx.createOscillator(), lfo = this.ctx.createOscillator(), lfoGain = this.ctx.createGain(), gain = this.ctx.createGain();
         osc.type = "sine"; osc.frequency.value = 720; lfo.type = "sine"; lfo.frequency.value = 0.45; lfoGain.gain.value = 240; gain.gain.value = 0.0001;
         lfo.connect(lfoGain); lfoGain.connect(osc.frequency); osc.connect(gain); gain.connect(this.ctx.destination);
-        osc.start(now); lfo.start(now); this._sirenSynthOsc = osc; this._sirenSynthLfo = lfo; this._sirenSynthGain = gain;
+        osc.start(now); lfo.start(now);
+        this._sirenSynthOsc = osc; this._sirenSynthLfo = lfo; this._sirenSynthGain = gain;
       }
       this._sirenSynthGain.gain.setTargetAtTime(0.065 * vol, now, 0.08);
     } catch (_) {}
@@ -390,10 +411,9 @@ const SoundFX = {
     const isLaura = st.src.toLowerCase() === "laura.mp3" || st.id === 2;
     const tapMap = state.radioJumpIndex || (state.radioJumpIndex = {});
     const isSameStation = this._activeSrc === st.src;
-    let mode = 1;
-    if (isLaura) { tapMap[st.id] = 1; mode = 1; }
-    else if (jump) { tapMap[st.id] = !isSameStation ? 1 : ((tapMap[st.id] || 0) % 3) + 1; mode = tapMap[st.id]; }
-    else { tapMap[st.id] = 1; }
+    let mode = isLaura ? 1 : (jump ? (!isSameStation ? 1 : ((tapMap[st.id] || 0) % 3) + 1) : 1);
+    tapMap[st.id] = mode;
+
     const applySeekAndPlay = () => {
       try {
         if (typeof syncStartSec === "number") {
@@ -401,12 +421,13 @@ const SoundFX = {
           this._audioEl.currentTime = (Number.isFinite(dur) && dur > 10) ? syncStartSec % Math.max(1, dur - 5) : syncStartSec;
           state.radioSyncStart = this._audioEl.currentTime;
         } else if (!isLaura && mode === 2 && Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 10) {
-          const randT = this._audioEl.duration * 0.15 + Math.random() * (this._audioEl.duration * 0.65);
+          const randT = this._audioEl.duration * (0.15 + Math.random() * 0.65);
           this._audioEl.currentTime = randT; state.radioSyncStart = Math.round(randT);
         } else { this._audioEl.currentTime = 0; state.radioSyncStart = 0; }
       } catch (_) {}
       this._audioEl.play().then(() => { this._fallbackSynth = false; }).catch(() => { this._fallbackSynth = true; });
     };
+
     if (!isSameStation) {
       this._activeSrc = st.src; this._audioEl.src = st.src; this._audioEl.load();
       this._audioEl.addEventListener("loadedmetadata", applySeekAndPlay, { once: true });
@@ -426,5 +447,6 @@ const SoundFX = {
     if (now - this._lastBeat < beatMs) return;
     this._lastBeat = now;
     this.play(st.base[this._step % st.base.length], 0.12, st.wave, vol * 0.45);
+    this._step++;
   }
 };
