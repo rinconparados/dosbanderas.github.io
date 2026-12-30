@@ -1,4 +1,4 @@
-/* APLICACIÓN PRINCIPAL: AUTH, MANDO DESACOPLADO DE CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO Y GPS */
+/* APLICACIÓN PRINCIPAL: AUTH, MANDO DESACOPLADO DE CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo",
   switchTab(m) {
@@ -25,7 +25,7 @@ const AuthUI = {
         user: u, name, gender: this.gender, faction: this.faction,
         verified: false, isPolice: false, hp: 100, hunger: 100, thirst: 100, energy: 100,
         strength: 10, level: 1, xp: 0, power: 0, money: 25000,
-        bag: { pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1, botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0, parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0, municionPesada: 0, antorcha: 0, explosivo: 0 },
+        bag: { pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1, botiquin: 1, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0, parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0, municionPesada: 0, antorcha: 0, explosivo: 0 },
         vault: { money: 0, items: {} },
         hasDog: false, equippedWeapon: null, rodUses: 0, ownedCar: null, garagedCar: null, ownedTank: null, inTank: false,
         children: [], contacts: [], wantedUntil: 0, hiddenUntil: 0,
@@ -55,7 +55,6 @@ const BridgeWarEngine = {
     const armyCap = GAME_CONFIG.armyMaxHp || 450;
 
     if (!state.war.active) {
-      const cycle = GAME_CONFIG.warCycleGameHours || 24;
       const currentDay = Math.max(1, clock.dayIndex);
       if (currentDay > (state.war.lastTriggeredDay || 0) && clock.dayTime < 0.08) {
         this.startWar("auto", "pueblo", clock.totalGameHours, currentDay);
@@ -303,6 +302,76 @@ const Game = {
     hornBtn.addEventListener("pointerleave", stopHorn);
   },
 
+  useItem(key) {
+    const p = state.player;
+    const count = p.bag[key] || 0;
+    if (count <= 0) return showToast("No tienes ese objeto.");
+
+    if (key === "botiquin") {
+      const maxHp = getMaxHP();
+      if (p.hp >= maxHp) return showToast("Ya tienes la vida al máximo.");
+      p.bag[key]--;
+      p.hp = Math.min(maxHp, p.hp + 60);
+      showToast("🩺 Usaste botiquín (+60 HP).");
+    } else if (key === "pan") {
+      p.bag[key]--;
+      p.hunger = Math.min(100, p.hunger + 30);
+      showToast("🥖 Comiste pan (+30 hambre).");
+    } else if (key === "agua") {
+      p.bag[key]--;
+      p.thirst = Math.min(100, p.thirst + 35);
+      showToast("💧 Bebiste agua (+35 sed).");
+    } else if (key === "cafe") {
+      p.bag[key]--;
+      p.energy = Math.min(100, p.energy + 45);
+      p.thirst = Math.min(100, p.thirst + 15);
+      state.energyBoostUntil = serverNow() + GAME_CONFIG.economy.energyDrink.boostDurationMs;
+      showToast("☕ Bebiste café (+45 energía y velocidad).");
+    } else if (key === "leche") {
+      p.bag[key]--;
+      p.hunger = Math.min(100, p.hunger + 15);
+      p.thirst = Math.min(100, p.thirst + 25);
+      p.hp = Math.min(getMaxHP(), p.hp + 15);
+      showToast("🥛 Bebiste leche (+15 HP, +25 sed).");
+    } else if (key === "pescado") {
+      p.bag[key]--;
+      p.hunger = Math.min(100, p.hunger + 40);
+      p.hp = Math.min(getMaxHP(), p.hp + 10);
+      showToast("🐟 Comiste pescado (+40 hambre, +10 HP).");
+    } else if (key === "cosecha") {
+      p.bag[key]--;
+      p.hunger = Math.min(100, p.hunger + 25);
+      showToast("🌾 Comiste cosecha (+25 hambre).");
+    } else if (key === "linterna") {
+      this.toggleFlashlight();
+      return;
+    } else if (key === "parlante") {
+      state.radioOn = !state.radioOn;
+      showToast(state.radioOn ? "🔊 Parlante encendido." : "🔇 Parlante apagado.");
+      NetSync.updateMyPosition(p.x, p.z, p.rotY, true);
+      PhoneUI.render();
+      return;
+    } else if (key === "pistola") {
+      p.equippedWeapon = "pistol";
+      this.updateWeaponUI();
+      showToast("🔫 Pistola equipada.");
+      return;
+    } else if (key === "cuchillo") {
+      p.equippedWeapon = "knife";
+      this.updateWeaponUI();
+      showToast("🔪 Cuchillo equipado.");
+      return;
+    } else {
+      return showToast("Este objeto se usa en el mundo.");
+    }
+
+    this.saveProfile();
+    this.updateHUD();
+    if (!document.getElementById("phone-modal").classList.contains("hidden") && PhoneUI.tab === "bag") {
+      PhoneUI.render();
+    }
+  },
+
   cycleWeapon() {
     const b = state.player.bag;
     const opts = [null];
@@ -375,7 +444,6 @@ const Game = {
   useWeapon() {
     if (state.dead || state.busyAction) return;
     const p = state.player;
-    const now = serverNow();
 
     if (p.inTank) {
       state.attackAnimTime = 0.28;
@@ -514,14 +582,12 @@ const Game = {
     const clock = getGameClock();
     state.dayTime = clock.dayTime;
     state.dayIndex = clock.dayIndex;
-    const armyCap = GAME_CONFIG.armyMaxHp || 450;
 
     if (state.war.active) {
       p.wantedUntil = 0;
       state.wantedCity = null;
     } else if (now < (p.wantedUntil || 0)) {
-      const currentSide = p.x < 0 ? "pueblo" : "orden";
-      state.wantedCity = currentSide;
+      state.wantedCity = p.x < 0 ? "pueblo" : "orden";
       const elapsedGameHours = clock.totalGameHours - (state.wantedStartGameTime || clock.totalGameHours);
       if (elapsedGameHours >= GAME_CONFIG.policeGiveUpGameHours) {
         p.wantedUntil = 0; state.wantedCity = null;
@@ -625,14 +691,9 @@ const Game = {
         if (chasing) {
           const dx = p.x - pc.mesh.position.x, dz = p.z - pc.mesh.position.z, dist = Math.hypot(dx, dz) || 1;
           const nextX = pc.mesh.position.x + (dx / dist) * 16.5 * dt;
-          if (pc.city === "pueblo" && nextX > -14) {
-            pc.mesh.position.x = -14;
-          } else if (pc.city === "orden" && nextX < 14) {
-            pc.mesh.position.x = 14;
-          } else {
-            pc.mesh.position.x = nextX;
-            pc.mesh.position.z += (dz / dist) * 16.5 * dt;
-          }
+          if (pc.city === "pueblo" && nextX > -14) pc.mesh.position.x = -14;
+          else if (pc.city === "orden" && nextX < 14) pc.mesh.position.x = 14;
+          else { pc.mesh.position.x = nextX; pc.mesh.position.z += (dz / dist) * 16.5 * dt; }
           pc.mesh.rotation.y = Math.atan2(dz, dx);
           if (dist < 4.5 && !p.inTank) { p.hp -= 18 * dt; if (p.hp <= 0) this.triggerDeath("jail"); }
           maxSirenVol = Math.max(maxSirenVol, SoundFX.volForDist(dist, 55));
@@ -931,7 +992,7 @@ const Game = {
   },
 
   openShopModal() {
-    const p = state.player, pr = GAME_CONFIG.economy.shop;
+    const pr = GAME_CONFIG.economy.shop;
     this.openModal("Tienda", `
       <div class="modal-list">
         <button onclick="Game.buyItem('pan',${pr.pan},25,0)">🥖 Pan (${fmtCOP(pr.pan)})</button>
@@ -993,6 +1054,13 @@ const Game = {
         <button onclick="Game.claimVerification()">✓ Solicitar Verificación (Nv.10+)</button>
       </div>
     `);
+  },
+  claimVerification() {
+    const p = state.player;
+    if (p.level < 10) return showToast("Requiere Nivel 10 o superior.");
+    p.verified = true;
+    this.saveProfile(); this.updateHUD();
+    showToast("✓ ¡Cuenta verificada!"); this.closeModal();
   },
   donateGov(amt) {
     const p = state.player;
@@ -1221,7 +1289,7 @@ const Game = {
   },
 
   openChatPrompt() {
-    this.openModal("Chat sobre la cabeza", `<div class="modal-list"><input id="chat-input-box" type="text" maxlength="80" placeholder="Escribe algo..." style="padding:10px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#fff" /><button onclick="Game.sendOverheadChat()">Enviar</button></div>`);
+    this.openModal("Chat sobre la cabeza", `<div class="modal-list"><input id="chat-input-box" type="text" maxlength="80" placeholder="Escribe algo..." /><button onclick="Game.sendOverheadChat()">Enviar</button></div>`);
   },
   sendOverheadChat() {
     const inp = document.getElementById("chat-input-box"); const text = (inp?.value || "").trim();
@@ -1341,16 +1409,17 @@ const Game = {
     if (this.keys["s"] || this.keys["arrowdown"]) moveForward -= 1;
     if (this.keys["a"] || this.keys["arrowleft"]) moveRight -= 1;
     if (this.keys["d"] || this.keys["arrowright"]) moveRight += 1;
-    
-    const inputMag = Math.min(1, Math.hypot(moveRight, moveForward));
+
+    const rawMag = Math.hypot(moveRight, moveForward);
+    const inputMag = Math.min(1, rawMag);
     const camYaw = World3D.camYawOffset || 0;
     const fwdX = Math.sin(camYaw), fwdZ = Math.cos(camYaw);
     const rightX = -Math.cos(camYaw), rightZ = Math.sin(camYaw);
 
     let worldMoveX = 0, worldMoveZ = 0;
     if (inputMag > 0.06) {
-      const nx = moveRight / (Math.hypot(moveRight, moveForward) || 1);
-      const nz = moveForward / (Math.hypot(moveRight, moveForward) || 1);
+      const nx = moveRight / (rawMag || 1);
+      const nz = moveForward / (rawMag || 1);
       worldMoveX = fwdX * nz + rightX * nx;
       worldMoveZ = fwdZ * nz + rightZ * nx;
     }
@@ -1382,15 +1451,14 @@ const Game = {
       if ((state.sprinting || this.keys["shift"]) && p.energy > 2 && inputMag > 0.1) { speed = GAME_CONFIG.sprintSpeed; p.energy = Math.max(0, p.energy - dt * 12); }
       if (serverNow() < state.energyBoostUntil) speed *= GAME_CONFIG.economy.energyDrink.boostSpeedMult;
       if (inputMag > 0.06) {
-        const nx = p.x + worldMoveX * speed * dt, nz = p.z + worldMoveZ * speed * dt;
+        const nx = p.x + worldMoveX * speed * dt;
+        const nz = p.z + worldMoveZ * speed * dt;
         if (World3D.canMoveTo(nx, nz, 0.75)) { p.x = nx; p.z = nz; }
-        if (moveForward >= -0.05) {
-          p.rotY = Math.atan2(worldMoveX, worldMoveZ);
-        } else {
-          p.rotY = camYaw;
-        }
-      } else {
-        p.rotY = camYaw;
+        const targetYaw = Math.atan2(worldMoveX, worldMoveZ);
+        let diff = targetYaw - p.rotY;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        p.rotY += diff * Math.min(1, dt * 14);
       }
       World3D.playerMesh.position.set(p.x, 0, p.z);
       World3D.playerMesh.rotation.y = p.rotY;
@@ -1419,7 +1487,8 @@ const Game = {
     }
 
     const yaw = World3D.camYawOffset || 0;
-    const dist = state.camMode === 1 ? 7.5 : state.camMode === 2 ? 22 : 13.5, height = state.camMode === 1 ? 3.5 : state.camMode === 2 ? 14 : 7.2;
+    const dist = state.camMode === 1 ? 7.5 : state.camMode === 2 ? 22 : 13.5;
+    const height = state.camMode === 1 ? 3.5 : state.camMode === 2 ? 14 : 7.2;
     let shakeX = 0, shakeY = 0;
     if (state.shakeTime > 0) { state.shakeTime = Math.max(0, state.shakeTime - dt); shakeX = (Math.random() - 0.5) * 0.65; shakeY = (Math.random() - 0.5) * 0.65; }
     World3D.camera.position.set(p.x - Math.sin(yaw) * dist + shakeX, height + shakeY, p.z - Math.cos(yaw) * dist);
@@ -1439,7 +1508,7 @@ const PhoneUI = {
     const box = document.getElementById("phone-content");
     document.querySelectorAll(".phone-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === this.tab));
     if (this.tab === "social") {
-      const posts = state.socialPosts.map(m => `<div class="post"><b>${m.author}</b> <small>(${m.faction})</small><div>${m.text}</div>${m.author === state.player.name ? `<button onclick="NetSync.deletePost('${m.id}')">Borrar</button>` : ""}</div>`).join("") || "<small>Sin publicaciones.</small>";
+      const posts = state.socialPosts.map(m => `<div class="post"><b>${m.author}</b> <small>(${m.faction})</small><div>${m.text}</div>${(m.author === state.player.name || m.authorUser === state.player.user) ? `<button onclick="NetSync.deletePost('${m.id}')">Borrar</button>` : ""}</div>`).join("") || "<small>Sin publicaciones.</small>";
       box.innerHTML = `<textarea id="post-text" rows="2" placeholder="Publicar en la red..."></textarea><button class="btn-primary" onclick="PhoneUI.publish()">Publicar</button><div class="posts-list">${posts}</div>`;
     } else if (this.tab === "gps") {
       const dests = [
@@ -1456,8 +1525,35 @@ const PhoneUI = {
       box.innerHTML = `<select id="chat-peer" onchange="NetSync.openPrivateChat(this.value)">${users.map(u => `<option value="${u}" ${u === peer ? "selected" : ""}>@${u}</option>`).join("")}</select><div class="posts-list">${msgs}</div><input id="pm-input" placeholder="Mensaje..." /><button class="btn-primary" onclick="PhoneUI.sendPM()">Enviar</button>`;
       if (peer && !state.activeChatPeer) NetSync.openPrivateChat(peer);
     } else if (this.tab === "bag") {
-      const items = Object.entries(state.player.bag).filter(([, v]) => v > 0).map(([k, v]) => `<div class="post">• ${k}: <b>${v}</b></div>`).join("") || "<small>Bolsa vacía.</small>";
-      box.innerHTML = `<button class="btn-primary" onclick="Game.cycleWeapon()">Cambiar arma</button><div class="posts-list">${items}</div>`;
+      const labels = {
+        botiquin: ["🩺 Botiquín", "+60 HP"],
+        pan: ["🥖 Pan", "+30 hambre"],
+        agua: ["💧 Agua", "+35 sed"],
+        cafe: ["☕ Café", "+45 energía"],
+        leche: ["🥛 Leche", "+15 HP, +25 sed"],
+        pescado: ["🐟 Pescado", "+40 hambre"],
+        cosecha: ["🌾 Cosecha", "+25 hambre"],
+        linterna: ["🔦 Linterna", "Encender/apagar"],
+        parlante: ["🔊 Parlante", state.radioOn ? "Apagar radio" : "Encender radio"],
+        pistola: ["🔫 Pistola", "Equipar arma"],
+        cuchillo: ["🔪 Cuchillo", "Equipar arma"],
+        municionPesada: ["📦 Munición", "Para pistola"],
+        hueso: ["🦴 Hueso", "Domar perro"],
+        cuerda: ["🪢 Cuerda", "Amarrar vaca"],
+        balde: ["🪣 Balde", "Apagar fuego"],
+        antorcha: ["🔥 Antorcha", "Incendiar casa"],
+        explosivo: ["💣 Explosivo", "Asaltar bóveda"],
+        martillo: ["🔨 Martillo", "Construcción"],
+        ganzua: ["🗝️ Ganzúa", "Herramienta"]
+      };
+      const usable = new Set(["botiquin", "pan", "agua", "cafe", "leche", "pescado", "cosecha", "linterna", "parlante", "pistola", "cuchillo"]);
+      const entries = Object.entries(state.player.bag).filter(([, v]) => v > 0);
+      const itemsHtml = entries.map(([k, v]) => {
+        const [title, desc] = labels[k] || [k, "Objeto"];
+        const btn = usable.has(k) ? `<button class="bag-use-btn" onclick="Game.useItem('${k}')">Usar</button>` : "";
+        return `<div class="bag-item"><div class="bag-item-info">${title} <b>x${v}</b><small>${desc}</small></div>${btn}</div>`;
+      }).join("") || "<small>Bolsa vacía.</small>";
+      box.innerHTML = `<button class="btn-primary" onclick="Game.cycleWeapon()">🔄 Cambiar arma</button><div class="posts-list">${itemsHtml}</div>`;
     } else if (this.tab === "bank") {
       const users = Object.keys(state.allUsers).filter(u => u !== state.player.user);
       box.innerHTML = `<p>Saldo: <b>${fmtCOP(state.player.money)}</b></p><p>Fondos Pueblo: <b>${fmtCOP(state.govFunds.pueblo)}</b> · Orden: <b>${fmtCOP(state.govFunds.orden)}</b></p><select id="tr-user">${users.map(u => `<option value="${u}">@${u}</option>`).join("")}</select><input id="tr-amt" type="number" placeholder="Monto COP" /><button class="btn-primary" onclick="PhoneUI.transfer()">Transferir</button>`;
@@ -1468,7 +1564,7 @@ const PhoneUI = {
   },
   publish() {
     const t = (document.getElementById("post-text")?.value || "").trim(); if (!t) return;
-    NetSync.publishPost({ author: state.player.name, faction: state.player.faction, type: "post", scope: "global", text: t });
+    NetSync.publishPost({ author: state.player.name, authorUser: state.player.user, faction: state.player.faction, type: "post", scope: "global", text: t });
     document.getElementById("post-text").value = "";
   },
   sendPM() {
