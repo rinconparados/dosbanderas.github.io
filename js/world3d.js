@@ -1,4 +1,4 @@
-/* MOTOR 3D: MAPA 400x400, GOBIERNO EN CALLE DEL PUENTE, 6 ESCONDITES, LLUVIA, PARLANTE EN HOMBRO Y SEMÁFOROS DOBLES */
+/* MOTOR 3D: MAPA 400x400, GOBIERNO EN CALLE DEL PUENTE, 6 ESCONDITES, LLUVIA, PARLANTE, CASAS NV 1-3 Y TANQUE */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
@@ -7,7 +7,7 @@ window.World3D = {
   trafficMats: { red: null, green: null },
   hidingSpots: [],
   rainSystem: null,
-  streetDogs: [], petDogMesh: null, petDogAttackCd: 0, otherDogMeshes: {},
+  streetDogs: [], petDogMesh: null, petDogAttackCd: 0, otherDogMeshes: {}, otherTankMeshes: {},
   streetLights: [], windowLights: [],
   cows: [], bulls: [], forestAnimals: [], tracers: [],
   houseMeshes: {}, playerMesh: null, otherMeshes: {}, otherTargets: {},
@@ -135,7 +135,7 @@ window.World3D = {
       const booth = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.8, 2.2), new THREE.MeshLambertMaterial({ color: 0x0284c7 }));
       booth.position.set(x + (x < 0 ? -4 : 4), 1.4, z);
       this.scene.add(booth);
-      this.places.push({ id, label: "Vitrina / Pesca ($500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
+      this.places.push({ id, label: "Vitrina / Pesca ($1.500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
     });
 
     [[-168, 118, "cultivo_p", "Cultivos Pueblo"], [168, 118, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
@@ -151,7 +151,6 @@ window.World3D = {
     });
   },
 
-  /* Semáforos en ambas calles mirando para ambos lados de donde vienen los carros */
   buildRoadMarkingsAndLights() {
     const dashMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
     const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -280,7 +279,6 @@ window.World3D = {
     this.scene.add(trunks, crowns);
   },
 
-  /* 6 círculos negros en el bosque (3 en Pueblo, 3 en Orden) */
   buildHidingSpots() {
     const coords = [
       { id: "hide_0", x: -176, z: 0 },
@@ -303,7 +301,6 @@ window.World3D = {
     });
   },
 
-  /* Sistema ligero de lluvia */
   buildRainSystem() {
     const count = 450;
     const positions = new Float32Array(count * 3);
@@ -328,19 +325,18 @@ window.World3D = {
     for (let i = 0; i < 6; i++) {
       const [ox, oz] = offsets[i];
       const x = cx + ox, z = cz + oz;
-      const spec = slots[i] || { kind: "empty_lot", price: 75000 };
+      const spec = slots[i] || { kind: "empty_lot", price: 140000 };
       const id = `${prefix}_${i}`;
       if (spec.kind === "building") {
         this.buildBuilding(x, z, spec.id || id, spec.label, spec.emoji, spec.type, spec.color, 8.2, 6.8, spec.h || 4.6);
       } else if (spec.kind === "park") {
         this.buildParkSlot(x, z, spec.id || id, spec.label || "Parque");
       } else {
-        this.buildHousePlot(x, z, spec.id || id, spec.label || (spec.kind === "bot_work" ? "Obra" : spec.kind === "built_house" ? "Casa en venta" : "Lote"), spec.price || 80000, spec.kind);
+        this.buildHousePlot(x, z, spec.id || id, spec.label || (spec.kind === "bot_work" ? "Obra" : spec.kind === "built_house" ? "Casa en venta" : "Lote"), spec.price || 160000, spec.kind);
       }
     }
   },
 
-  /* 6 edificios de gobierno: 3 por lado enfrentados en la calle del puente */
   buildGovernmentPair6(cx, prefix, cityTitle, govColor, polColor, hospColor, extraColor) {
     const xs = [-11, 0, 11];
     const topSpecs = [
@@ -362,35 +358,33 @@ window.World3D = {
   },
 
   buildCities() {
-    // PUEBLO: 6 edificios de Gobierno (3 por lado enfrentados en la calle del puente)
     this.buildGovernmentPair6(-47, "gov_p", "Pueblo", 0x854d0e, 0x1e3a8a, 0xf8fafc, 0xa16207);
 
-    // PUEBLO: Atrás (-47, -69) pasan Tienda, Ferretería y Taller + lotes/casas
     this.buildBlock6(-47, -69, "p_cn", [
       { kind: "building", id: "tienda_p", label: "Tienda Pueblo", emoji: "🏪", type: "shop", color: 0xfacc15 },
       { kind: "building", id: "ferret_p", label: "Ferretería Pueblo", emoji: "🛠️", type: "hardware", color: 0xd97706 },
       { kind: "building", id: "taller_p", label: "Taller Pueblo", emoji: "🔧", type: "workshop", color: 0x334155 },
-      { kind: "empty_lot", label: "Lote Central", price: 75000 },
-      { kind: "bot_work", label: "Obra Central", price: 85000 },
-      { kind: "built_house", label: "Casa Central", price: 98000 }
+      { kind: "empty_lot", label: "Lote Central", price: 145000 },
+      { kind: "bot_work", label: "Obra Central", price: 165000 },
+      { kind: "built_house", label: "Casa Central", price: 195000 }
     ]);
 
     this.buildBlock6(-89, 69, "p_pk", [
       { kind: "park", id: "park_p", label: "Parque Pueblo" },
-      { kind: "bot_work", label: "Obra Parque", price: 85000 },
-      { kind: "empty_lot", label: "Lote Parque", price: 70000 },
-      { kind: "empty_lot", label: "Lote Parque", price: 70000 },
-      { kind: "built_house", label: "Casa Parque", price: 92000 },
-      { kind: "bot_work", label: "Obra Parque", price: 85000 }
+      { kind: "bot_work", label: "Obra Parque", price: 165000 },
+      { kind: "empty_lot", label: "Lote Parque", price: 135000 },
+      { kind: "empty_lot", label: "Lote Parque", price: 135000 },
+      { kind: "built_house", label: "Casa Parque", price: 185000 },
+      { kind: "bot_work", label: "Obra Parque", price: 165000 }
     ]);
 
     this.buildBlock6(-47, 69, "p_res", [
-      { kind: "bot_work", label: "Obra Pueblo", price: 85000 },
-      { kind: "empty_lot", label: "Lote Pueblo", price: 70000 },
-      { kind: "built_house", label: "Casa Pueblo", price: 92000 },
-      { kind: "empty_lot", label: "Lote Pueblo", price: 70000 },
-      { kind: "bot_work", label: "Obra Pueblo", price: 85000 },
-      { kind: "empty_lot", label: "Lote Pueblo", price: 70000 }
+      { kind: "bot_work", label: "Obra Pueblo", price: 165000 },
+      { kind: "empty_lot", label: "Lote Pueblo", price: 135000 },
+      { kind: "built_house", label: "Casa Pueblo", price: 185000 },
+      { kind: "empty_lot", label: "Lote Pueblo", price: 135000 },
+      { kind: "bot_work", label: "Obra Pueblo", price: 165000 },
+      { kind: "empty_lot", label: "Lote Pueblo", price: 135000 }
     ]);
 
     this.buildBuilding(-100, -124, "black_market", "Clandestino (Nv 6+)", "🕶️", "illegal", 0x18181b, 7.5, 6, 3.8);
@@ -403,44 +397,42 @@ window.World3D = {
     ];
     puebloOuterBlocks.forEach(([bx, bz, pfx], idx) => {
       this.buildBlock6(bx, bz, pfx, [
-        { kind: idx % 2 === 0 ? "empty_lot" : "built_house", price: 75000 },
-        { kind: "bot_work", price: 82000 },
-        { kind: "empty_lot", price: 72000 },
-        { kind: "built_house", price: 95000 },
-        { kind: "empty_lot", price: 72000 },
-        { kind: idx % 3 === 0 ? "park" : "bot_work", label: idx % 3 === 0 ? "Parquecito Barrial" : "Obra Barrial", price: 82000 }
+        { kind: idx % 2 === 0 ? "empty_lot" : "built_house", price: 145000 },
+        { kind: "bot_work", price: 160000 },
+        { kind: "empty_lot", price: 140000 },
+        { kind: "built_house", price: 185000 },
+        { kind: "empty_lot", price: 140000 },
+        { kind: idx % 3 === 0 ? "park" : "bot_work", label: idx % 3 === 0 ? "Parquecito Barrial" : "Obra Barrial", price: 160000 }
       ]);
     });
 
-    // ORDEN: 6 edificios de Gobierno (3 por lado enfrentados en la calle del puente)
     this.buildGovernmentPair6(47, "gov_o", "Orden", 0x1e3a8a, 0x1d4ed8, 0xf8fafc, 0x0f172a);
 
-    // ORDEN: Atrás (47, -69) pasan Supermercado, Ferretería y Taller + lotes/casas
     this.buildBlock6(47, -69, "o_cn", [
       { kind: "building", id: "tienda_o", label: "Supermercado Orden", emoji: "🏪", type: "shop", color: 0x3b82f6 },
       { kind: "building", id: "ferret_o", label: "Ferretería Orden", emoji: "🛠️", type: "hardware", color: 0xd97706 },
       { kind: "building", id: "taller_o", label: "Taller Orden", emoji: "🔧", type: "workshop", color: 0x334155 },
-      { kind: "empty_lot", label: "Lote Central", price: 95000 },
-      { kind: "bot_work", label: "Obra Central", price: 110000 },
-      { kind: "built_house", label: "Casa Central", price: 125000 }
+      { kind: "empty_lot", label: "Lote Central", price: 185000 },
+      { kind: "bot_work", label: "Obra Central", price: 210000 },
+      { kind: "built_house", label: "Casa Central", price: 245000 }
     ]);
 
     this.buildBlock6(89, 69, "o_pk", [
       { kind: "park", id: "park_o", label: "Parque Entrenamiento" },
-      { kind: "bot_work", label: "Obra Parque", price: 110000 },
-      { kind: "empty_lot", label: "Lote Parque", price: 90000 },
-      { kind: "empty_lot", label: "Lote Parque", price: 90000 },
-      { kind: "built_house", label: "Casa Parque", price: 118000 },
-      { kind: "bot_work", label: "Obra Parque", price: 110000 }
+      { kind: "bot_work", label: "Obra Parque", price: 210000 },
+      { kind: "empty_lot", label: "Lote Parque", price: 175000 },
+      { kind: "empty_lot", label: "Lote Parque", price: 175000 },
+      { kind: "built_house", label: "Casa Parque", price: 230000 },
+      { kind: "bot_work", label: "Obra Parque", price: 210000 }
     ]);
 
     this.buildBlock6(47, 69, "o_res", [
-      { kind: "bot_work", label: "Obra Orden", price: 110000 },
-      { kind: "empty_lot", label: "Lote Orden", price: 90000 },
-      { kind: "built_house", label: "Casa Orden", price: 118000 },
-      { kind: "empty_lot", label: "Lote Orden", price: 90000 },
-      { kind: "bot_work", label: "Obra Orden", price: 110000 },
-      { kind: "empty_lot", label: "Lote Orden", price: 90000 }
+      { kind: "bot_work", label: "Obra Orden", price: 210000 },
+      { kind: "empty_lot", label: "Lote Orden", price: 175000 },
+      { kind: "built_house", label: "Casa Orden", price: 230000 },
+      { kind: "empty_lot", label: "Lote Orden", price: 175000 },
+      { kind: "bot_work", label: "Obra Orden", price: 210000 },
+      { kind: "empty_lot", label: "Lote Orden", price: 175000 }
     ]);
 
     const ordenOuterBlocks = [
@@ -451,12 +443,12 @@ window.World3D = {
     ];
     ordenOuterBlocks.forEach(([bx, bz, pfx], idx) => {
       this.buildBlock6(bx, bz, pfx, [
-        { kind: idx % 2 === 0 ? "built_house" : "empty_lot", price: 95000 },
-        { kind: "bot_work", price: 105000 },
-        { kind: "empty_lot", price: 90000 },
-        { kind: "empty_lot", price: 90000 },
-        { kind: "built_house", price: 120000 },
-        { kind: idx % 3 === 0 ? "park" : "bot_work", label: idx % 3 === 0 ? "Plaza Orden" : "Obra Orden", price: 105000 }
+        { kind: idx % 2 === 0 ? "built_house" : "empty_lot", price: 185000 },
+        { kind: "bot_work", price: 205000 },
+        { kind: "empty_lot", price: 175000 },
+        { kind: "empty_lot", price: 175000 },
+        { kind: "built_house", price: 235000 },
+        { kind: idx % 3 === 0 ? "park" : "bot_work", label: idx % 3 === 0 ? "Plaza Orden" : "Obra Orden", price: 205000 }
       ]);
     });
   },
@@ -572,6 +564,35 @@ window.World3D = {
     this.petDogMesh = this.createAnimalMesh("dog", 0xb45309);
     this.petDogMesh.position.set(state.player.x + 1.5, 0, state.player.z + 1.5);
     this.scene.add(this.petDogMesh);
+  },
+
+  createTankMesh(colorHex = 0x3f6212) {
+    const tank = new THREE.Group();
+    const hullMat = new THREE.MeshLambertMaterial({ color: colorHex });
+    const trackMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.25, 3.1), hullMat);
+    hull.position.y = 0.95;
+    const trackL = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.72, 0.65), trackMat); trackL.position.set(0, 0.42, 1.38);
+    const trackR = trackL.clone(); trackR.position.z = -1.38;
+    const turret = new THREE.Group();
+    turret.position.set(-0.2, 1.85, 0);
+    const dome = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.78, 2.2), hullMat);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 3.4, 8), trackMat);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(2.4, 0.05, 0);
+    turret.add(dome, barrel);
+    tank.add(hull, trackL, trackR, turret);
+    tank.userData = { turret };
+    return tank;
+  },
+
+  spawnMyTank() {
+    if (this.myTankMesh) return this.myTankMesh;
+    const col = state.player.faction === "orden" ? 0x1e3a8a : 0x3f6212;
+    this.myTankMesh = this.createTankMesh(col);
+    this.myTankMesh.position.set(state.player.x, 0, state.player.z);
+    this.scene.add(this.myTankMesh);
+    return this.myTankMesh;
   },
 
   attachPlayerProps() {
@@ -732,8 +753,36 @@ window.World3D = {
     const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 2.3, 4), new THREE.MeshLambertMaterial({ color: 0xb91c1c })); roof.position.y = 4.5; roof.rotation.y = Math.PI / 4;
     roof.visible = (kind === "built_house"); g.add(roof);
 
+    // Nivel 2: 2.º piso + balcón
+    const floor2 = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.6, 5.4), new THREE.MeshLambertMaterial({ color: 0xfde68a }));
+    floor2.position.y = 4.5; floor2.visible = false; g.add(floor2);
+    const balcony = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 1.2), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+    balcony.position.set(0, 3.6, 3.1); balcony.visible = false; g.add(balcony);
+
+    // Nivel 3: blindaje + alarma + torreta/arma en el techo
+    const bunkerArmor = new THREE.Mesh(new THREE.BoxGeometry(6.7, 5.9, 5.7), new THREE.MeshLambertMaterial({ color: 0x334155, transparent: true, opacity: 0.35 }));
+    bunkerArmor.position.y = 3.1; bunkerArmor.visible = false; g.add(bunkerArmor);
+
+    const roofTurret = new THREE.Group();
+    roofTurret.position.set(0, 6.3, 0);
+    const tBase = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.8, 0.55, 8), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+    const tGun = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 2.2), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    tGun.position.set(0, 0.25, 1.0);
+    roofTurret.add(tBase, tGun);
+    roofTurret.visible = false; g.add(roofTurret);
+
+    const alarmBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    alarmBeacon.position.set(2.8, 5.9, 2.2); alarmBeacon.visible = false; g.add(alarmBeacon);
+
+    // Efecto de incendio
+    const fireMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(3.4, 5.8, 7),
+      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.78 })
+    );
+    fireMesh.position.y = 4.2; fireMesh.visible = false; g.add(fireMesh);
+
     g.position.set(x, 0, z); this.scene.add(g);
-    this.houseMeshes[id] = { walls, door, roof, forSaleSign, kind };
+    this.houseMeshes[id] = { walls, door, roof, floor2, balcony, bunkerArmor, roofTurret, alarmBeacon, fireMesh, forSaleSign, kind };
     this.mapBuildings.push({ id, x, z, w: 8.2, d: 6.6, type: kind });
     this.places.push({
       id, label, kind, price,
@@ -751,18 +800,33 @@ window.World3D = {
   },
 
   updateHouseVisuals() {
+    const now = serverNow();
     Object.entries(this.houseMeshes).forEach(([id, parts]) => {
       const defaultProg = parts.kind === "built_house" ? 100 : (parts.kind === "bot_work" ? 10 : 0);
-      const h = state.houses[id] || { progress: defaultProg, owner: null };
+      const h = state.houses[id] || { progress: defaultProg, owner: null, level: 1, hp: 320 };
+      const lvl = Math.max(1, Math.min(3, Number(h.level || 1)));
+      const burningUntil = state.burningHouses[id] || 0;
+      const isBurning = now < burningUntil;
+
       parts.walls.visible = h.progress >= 40;
       parts.door.visible = h.progress >= 40;
-      parts.roof.visible = h.progress >= 100;
+      parts.roof.visible = h.progress >= 100 && lvl === 1;
+      parts.floor2.visible = h.progress >= 100 && lvl >= 2;
+      parts.balcony.visible = h.progress >= 100 && lvl >= 2;
+      parts.bunkerArmor.visible = h.progress >= 100 && lvl >= 3;
+      parts.roofTurret.visible = h.progress >= 100 && lvl >= 3;
+      parts.alarmBeacon.visible = h.progress >= 100 && lvl >= 3;
+      if (parts.fireMesh) parts.fireMesh.visible = isBurning;
+
       parts.forSaleSign.visible = !h.owner && (parts.kind === "empty_lot" || h.progress >= 100);
       const p = this.places.find(pl => pl.id === id);
       if (p) {
-        if (h.progress >= 100) {
-          p.emoji = h.owner ? "🏠" : "🏡";
-          p.label = h.owner ? `Casa de @${h.owner}` : "Casa Terminada";
+        if (isBurning) {
+          p.emoji = "🔥";
+          p.label = `Casa en llamas (${id})`;
+        } else if (h.progress >= 100) {
+          p.emoji = lvl >= 3 ? "🏰" : (h.owner ? "🏠" : "🏡");
+          p.label = h.owner ? `Casa Nv.${lvl} de @${h.owner}` : "Casa Terminada";
         } else {
           p.emoji = parts.kind === "empty_lot" ? "🟩" : "🧱";
           if (h.owner) p.label = `En construcción (${h.progress}%)`;
@@ -896,7 +960,6 @@ window.World3D = {
     return car;
   },
 
-  /* Tráfico distribuido uniformemente para no ir pegados */
   buildTraffic() {
     [
       { id: "car_0", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
@@ -959,7 +1022,6 @@ window.World3D = {
     });
   },
 
-  /* Ejército anclado estrictamente a su ciudad (nunca cambia de margen) */
   buildBridgeArmy() {
     [
       { x: -13, z: -4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
@@ -978,12 +1040,15 @@ window.World3D = {
     });
   },
 
-  spawnTracer(x, z, rotY) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 7), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-    t.position.set(x + Math.sin(rotY) * 3.8, 1.55, z + Math.cos(rotY) * 3.8);
+  spawnTracer(x, z, rotY, isTank = false) {
+    const t = new THREE.Mesh(
+      new THREE.BoxGeometry(isTank ? 0.35 : 0.06, isTank ? 0.35 : 0.06, isTank ? 12 : 7),
+      new THREE.MeshBasicMaterial({ color: isTank ? 0xf97316 : 0xfde047 })
+    );
+    t.position.set(x + Math.sin(rotY) * (isTank ? 6.2 : 3.8), isTank ? 1.85 : 1.55, z + Math.cos(rotY) * (isTank ? 6.2 : 3.8));
     t.rotation.y = rotY;
     this.scene.add(t);
-    this.tracers.push({ mesh: t, life: 0.10 });
+    this.tracers.push({ mesh: t, life: isTank ? 0.22 : 0.10 });
   },
 
   syncOtherPlayers(data) {
@@ -996,6 +1061,10 @@ window.World3D = {
       if (this.otherDogMeshes[id] && (!data[id] || !data[id].hasDog)) {
         this.scene.remove(this.otherDogMeshes[id]);
         delete this.otherDogMeshes[id];
+      }
+      if (this.otherTankMeshes[id] && (!data[id] || !data[id].tank)) {
+        this.scene.remove(this.otherTankMeshes[id]);
+        delete this.otherTankMeshes[id];
       }
     });
     Object.entries(data).forEach(([id, p]) => {
@@ -1010,6 +1079,12 @@ window.World3D = {
         this.scene.add(dm);
         this.otherDogMeshes[id] = dm;
       }
+      if (p.tank && !this.otherTankMeshes[id]) {
+        const tm = this.createTankMesh(p.faction === "orden" ? 0x1e3a8a : 0x3f6212);
+        tm.position.set(p.x, 0, p.z);
+        this.scene.add(tm);
+        this.otherTankMeshes[id] = tm;
+      }
       this.otherTargets[id] = p;
     });
   },
@@ -1023,9 +1098,17 @@ window.World3D = {
       m.position.x += (p.x - m.position.x) * factor;
       m.position.z += (p.z - m.position.z) * factor;
       m.rotation.y = p.rotY || 0;
-      m.visible = !p.carId;
+      m.visible = !p.carId && !p.tank;
       this.setHumanoidOpacity(m, p.hid ? 0.35 : 1.0);
       this.animateHumanoid(m, dist > 0.08 ? 8.5 : 0, dt, null, !!p.spk);
+
+      const tm = this.otherTankMeshes[id];
+      if (tm) {
+        tm.visible = !!p.tank;
+        tm.position.x += (p.x - tm.position.x) * factor;
+        tm.position.z += (p.z - tm.position.z) * factor;
+        tm.rotation.y = (p.rotY || 0) - Math.PI / 2;
+      }
 
       const dm = this.otherDogMeshes[id];
       if (dm) {
