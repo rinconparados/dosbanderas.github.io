@@ -11,8 +11,9 @@ const GAME_CONFIG = {
   carSpeed: 26,
   tankSpeed: 14.5,
   rodRentCost: 1500,
-  netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
-  netHostMs: 140,                            // Host sincroniza entidades en vivo
+  netPlayerMs: 120,                          // Envío fluido de posición
+  netHostMs: 250,                            // Host ligero (con lerp en clientes)
+  gameEpochMs: 1735689600000,                // Época fija (hora estable al recargar)
   postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
   postTtlSystemMs: 2 * 60 * 60 * 1000,       // 2 horas
   policeGiveUpGameHours: 1.5,                // Hora y media DEL JUEGO sin atraparte
@@ -143,11 +144,13 @@ const state = {
   },
   govFunds: { pueblo: 120000, orden: 120000 },
   burningHouses: {},
+  otherAttackUntil: {},
   lastSentPos: { x: 0, z: 0, r: 0, chat: "", chatTs: 0, car: "", tank: 0, dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0, rStart: 0 },
   remoteEntities: {
     cars: {},
     policeCars: {},
     policeBots: {},
+    armyBots: {},
     npcs: {},
     cows: {},
     bulls: {},
@@ -196,11 +199,22 @@ const state = {
   dayIndex: 0,
   nearbyTarget: null,
   shakeTime: 0,
-  attackAnimTime: 0
+  attackAnimTime: 0,
+  attackMode: "punch"
 };
 
 function serverNow() {
   return Date.now() + (state.serverTimeOffset || 0);
+}
+
+function getGameClock() {
+  const elapsedSec = Math.max(0, (serverNow() - GAME_CONFIG.gameEpochMs) / 1000);
+  const totalGameHours = elapsedSec * 0.0018 * 24;
+  return {
+    totalGameHours,
+    dayIndex: Math.floor(totalGameHours / 24),
+    dayTime: (totalGameHours % 24) / 24
+  };
 }
 
 const fmtCOP = (n) => "$" + Math.round(n || 0).toLocaleString("es-CO");
@@ -514,16 +528,13 @@ const SoundFX = {
     const tapMap = state.radioJumpIndex || (state.radioJumpIndex = {});
     const isSameStation = this._activeSrc === st.src;
 
-    let mode = 1; // 1 = inicio, 2 = aleatorio, 3 -> vuelve a inicio
+    let mode = 1;
     if (isLaura) {
       tapMap[st.id] = 1;
       mode = 1;
     } else if (jump) {
-      if (!isSameStation) {
-        tapMap[st.id] = 1;
-      } else {
-        tapMap[st.id] = ((tapMap[st.id] || 0) % 3) + 1;
-      }
+      if (!isSameStation) tapMap[st.id] = 1;
+      else tapMap[st.id] = ((tapMap[st.id] || 0) % 3) + 1;
       mode = tapMap[st.id];
     } else {
       mode = 1;
