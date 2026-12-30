@@ -67,6 +67,7 @@ const NetSync = {
 
   pushEntities() {
     if (!this.enabled || !state.isHost || !window.World3D) return;
+    const armyCap = GAME_CONFIG.armyMaxHp || 450;
     const payload = {
       cars: {},
       policeCars: {},
@@ -90,7 +91,7 @@ const NetSync = {
     });
     World3D.armyBots.forEach(a => {
       if (!a.id) return;
-      payload.armyBots[a.id] = { x: r1(a.mesh.position.x), z: r1(a.mesh.position.z), r: r1(a.mesh.rotation.y), d: a.dead ? 1 : 0, h: a.hp ?? 140 };
+      payload.armyBots[a.id] = { x: r1(a.mesh.position.x), z: r1(a.mesh.position.z), r: r1(a.mesh.rotation.y), d: a.dead ? 1 : 0, h: a.hp ?? armyCap };
     });
     World3D.npcs.forEach(n => {
       payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
