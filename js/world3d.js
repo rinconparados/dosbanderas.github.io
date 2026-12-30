@@ -1047,6 +1047,7 @@ window.World3D = {
   },
 
   buildBridgeArmy() {
+    const armyHp = GAME_CONFIG.armyMaxHp || 450;
     [
       { id: "army_0", x: -13, z: -4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: 1 },
       { id: "army_1", x: -13, z: 4.5, faction: "pueblo", homeCity: "pueblo", minX: -24, maxX: -12, label: "⚔️ Ejército Pueblo", col: 0x365314, cap: 0xfacc15, dir: -1 },
@@ -1058,7 +1059,7 @@ window.World3D = {
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
       this.armyBots.push({
-        id: a.id, hp: 140, dead: false, respawnAt: 0,
+        id: a.id, hp: armyHp, dead: false, respawnAt: 0,
         mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, homeCity: a.homeCity,
         minX: a.minX, maxX: a.maxX, label: a.label, dir: a.dir, hitCd: 0
       });
