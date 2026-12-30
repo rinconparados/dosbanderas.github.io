@@ -1341,11 +1341,11 @@ const Game = {
     if (this.keys["s"] || this.keys["arrowdown"]) moveForward -= 1;
     if (this.keys["a"] || this.keys["arrowleft"]) moveRight -= 1;
     if (this.keys["d"] || this.keys["arrowright"]) moveRight += 1;
-
+    
     const inputMag = Math.min(1, Math.hypot(moveRight, moveForward));
     const camYaw = World3D.camYawOffset || 0;
     const fwdX = Math.sin(camYaw), fwdZ = Math.cos(camYaw);
-    const rightX = Math.cos(camYaw), rightZ = -Math.sin(camYaw);
+    const rightX = -Math.cos(camYaw), rightZ = Math.sin(camYaw);
 
     let worldMoveX = 0, worldMoveZ = 0;
     if (inputMag > 0.06) {
