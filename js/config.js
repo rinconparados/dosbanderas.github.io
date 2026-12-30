@@ -21,6 +21,7 @@ const GAME_CONFIG = {
   warCycleGameHours: 24.0,                   // Pelea periódica cada 24h del juego
   tollCost: 3500,                            // Peaje al cruzar el puente (fuera de guerra)
   houseTaxRate: 0.04,                        // Impuesto periódico por propiedad
+  armyMaxHp: 450,                            // Vida alta para soldados (mortales)
   economy: {
     shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
     hardware: { parlante: 48000, balde: 14000, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000 },
