@@ -3,147 +3,153 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Dos Banderas 3D</title>
+  <title>Dos Banderas 3D — Mundo Abierto Multijugador</title>
   <link rel="stylesheet" href="css/style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 </head>
 <body>
-  <div id="game-container"></div>
-  <div id="labels-layer"></div>
-
-  <!-- Pantalla de Login / Registro -->
-  <div id="auth-screen" class="overlay">
+  <div id="auth-screen" class="screen">
     <div class="auth-card">
-      <h1>🚩 Dos Banderas 3D</h1>
-      <div class="tabs">
+      <div class="brand-badge">🇨🇴 MUNDO ABIERTO 3D</div>
+      <h1>DOS BANDERAS</h1>
+      <p class="subtitle">Ciudad del Pueblo vs. Ciudad del Orden</p>
+      <div class="auth-tabs">
         <button id="tab-login" class="active" onclick="AuthUI.switchTab('login')">Iniciar Sesión</button>
         <button id="tab-register" onclick="AuthUI.switchTab('register')">Registrarse</button>
       </div>
-      <input id="auth-user" type="text" placeholder="Usuario (ej. AngelZ)" />
-      <input id="auth-pass" type="password" placeholder="Contraseña" />
-      <div id="register-fields" class="hidden">
-        <div class="row-select">
-          <button class="faction-btn selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">🟡 Pueblo</button>
-          <button class="faction-btn" data-faction="orden" onclick="AuthUI.selectFaction('orden')">🔵 Orden</button>
+      <div id="auth-form">
+        <div class="field"><label>Usuario</label><input id="auth-user" type="text" maxlength="20" placeholder="ej. miguel_zules" autocomplete="username" /></div>
+        <div class="field"><label>Contraseña</label><input id="auth-pass" type="password" maxlength="32" placeholder="••••••••" autocomplete="current-password" /></div>
+        <div id="register-fields" class="hidden">
+          <div class="field"><label>Nombre visible</label><input id="auth-name" type="text" maxlength="24" placeholder="Tu apodo en el juego" /></div>
+          <div class="field">
+            <label>Género</label>
+            <div class="gender-grid">
+              <button type="button" class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">👨 Hombre</button>
+              <button type="button" class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">👩 Mujer</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Elige tu bando</label>
+            <div class="faction-grid">
+              <button type="button" class="faction-btn pueblo selected" data-faction="pueblo" onclick="AuthUI.selectFaction('pueblo')">🟡 Pueblo<small>El Profe</small></button>
+              <button type="button" class="faction-btn orden" data-faction="orden" onclick="AuthUI.selectFaction('orden')">🔵 Orden<small>Abele</small></button>
+            </div>
+          </div>
         </div>
-        <div class="row-select">
-          <button class="gender-btn selected" data-gender="hombre" onclick="AuthUI.selectGender('hombre')">👨 Hombre</button>
-          <button class="gender-btn" data-gender="mujer" onclick="AuthUI.selectGender('mujer')">👩 Mujer</button>
-        </div>
+        <label class="remember-row"><input id="auth-remember" type="checkbox" checked /> Mantener sesión iniciada</label>
+        <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
+        <div id="auth-error" class="error-msg hidden"></div>
       </div>
-      <label class="remember"><input id="auth-remember" type="checkbox" checked /> Recordar sesión</label>
-      <div id="auth-error" class="error hidden"></div>
-      <button id="auth-submit" class="btn-primary" onclick="AuthUI.submit()">Iniciar Sesión</button>
     </div>
   </div>
 
-  <!-- HUD del Juego -->
   <div id="hud" class="hidden">
-    <!-- Cuadro de estados SIN la bola del mapa -->
-    <div id="hud-left">
-      <div class="hud-row">
-        <strong id="hud-name">Jugador</strong>
-        <span id="hud-wanted" class="badge-wanted hidden">🚨 BUSCADO</span>
-      </div>
-      <div class="hud-row stats-mini">
-        <span id="hud-money">$15.000</span>
-        <span>Nv <b id="hud-level">1</b></span>
-      </div>
-      <div class="bars">
-        <div class="bar"><div id="bar-hp" class="fill hp"></div></div>
-        <div class="bar"><div id="bar-hunger" class="fill hunger"></div></div>
-        <div class="bar"><div id="bar-thirst" class="fill thirst"></div></div>
-        <div class="bar"><div id="bar-energy" class="fill energy"></div></div>
-      </div>
-      <div id="hud-zone" class="zone-text">📍 Pueblo · Av. Principal</div>
-      <div id="hud-gps-guide" class="gps-guide hidden"></div>
-    </div>
-
-    <!-- Bola del mapa AFUERA del bloque de estados (clic para abrir mapa grande) -->
-    <div id="minimap-wrap" title="Toca para ampliar el mapa" onclick="Game.openBigMap()">
-      <canvas id="minimap-canvas" width="110" height="110"></canvas>
-    </div>
-
-    <!-- HUD Derecho -->
-    <div id="hud-right">
-      <div id="hud-time" class="pill">☀️ 12:00</div>
-      <div id="hud-flag-status" class="pill">🏳️ Puente libre</div>
-      <div class="top-btns">
-        <button class="icon-btn" onclick="PhoneUI.open()">📱</button>
-        <button class="icon-btn" onclick="Game.openChatPrompt()">💬</button>
-        <button class="icon-btn" onclick="Game.cycleCamera()"><span id="cam-label">N</span></button>
-        <button class="icon-btn" onclick="Game.toggleFullscreen()">⛶</button>
-      </div>
-    </div>
-
-    <!-- Controles móviles -->
+    <div id="game-container"></div>
+    <div id="labels-layer"></div>
     <div id="camera-drag-zone"></div>
-    <div id="joystick-zone"><div id="joystick-stick"></div></div>
 
-    <div id="right-controls">
-      <button id="btn-honk" class="ctrl-btn hidden" onclick="Game.honkCar()">📢 Pitar</button>
-      <button id="btn-spawn-car" class="ctrl-btn hidden" onclick="Game.toggleMyCar()">🚗 Mi Carro</button>
-      <button id="btn-store-car" class="ctrl-btn hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar</button>
-      <button id="btn-exit-car" class="ctrl-btn danger hidden" onclick="Game.exitVehicle()">🚪 Bajar</button>
-      <button id="btn-sprint" class="ctrl-btn">🏃</button>
-      <button id="btn-attack" class="ctrl-btn danger">👊 Golpear</button>
+    <div id="top-hud">
+      <div class="hud-left-stack">
+        <div class="hud-panel identity-panel">
+          <div class="row-top">
+            <span id="hud-name" class="player-name">Jugador</span>
+            <span id="hud-badge" class="badge hidden">✓</span>
+            <span id="hud-wanted" class="wanted-pill hidden">🚨 BUSCADO</span>
+          </div>
+          <div class="stats-mini">
+            <span>💰 <strong id="hud-money">$0</strong></span>
+            <span>⭐ Nv.<strong id="hud-level">1</strong></span>
+            <span id="hud-time">☀️ 12:00</span>
+          </div>
+          <div class="zone-row">
+            <span id="hud-zone" class="zone-pill">📍 Puente</span>
+            <span id="hud-flag-status" class="flag-pill">🏳️ Puente libre</span>
+          </div>
+          <div id="hud-war-board" class="war-board-pill">🕊️ Próxima guerra: 24.0h · 🚩 LIBRE</div>
+          <div id="hud-gps-guide" class="gps-guide-pill hidden"></div>
+        </div>
+
+        <div class="hud-panel bars-panel">
+          <div class="bar-row"><span>❤️</span><div class="bar"><div id="bar-hp" class="fill hp"></div></div></div>
+          <div class="bar-row"><span>🍔</span><div class="bar"><div id="bar-hunger" class="fill hunger"></div></div></div>
+          <div class="bar-row"><span>💧</span><div class="bar"><div id="bar-thirst" class="fill thirst"></div></div></div>
+          <div class="bar-row"><span>⚡</span><div class="bar"><div id="bar-energy" class="fill energy"></div></div></div>
+        </div>
+      </div>
+
+      <div class="hud-right-stack">
+        <div id="minimap-box" class="minimap-box" onclick="Game.openBigMap()" title="Toca para abrir el mapa GPS">
+          <canvas id="minimap-canvas" width="132" height="132"></canvas>
+          <div class="minimap-label">🗺️ GPS</div>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" onclick="Game.cycleCamera()" title="Cámara">🎥 <span id="cam-label">N</span></button>
+          <button class="icon-btn" onclick="Game.toggleFullscreen()" title="Pantalla completa">⛶</button>
+          <button class="icon-btn phone-btn" onclick="PhoneUI.open()">📱</button>
+        </div>
+      </div>
     </div>
 
-    <!-- Botón de interacción -->
-    <button id="interact-btn" class="hidden" onclick="Game.interact()">
-      <span id="interact-text">Interactuar</span>
-    </button>
+    <div id="toast-container"></div>
 
-    <!-- Barra de acción -->
     <div id="action-bar-wrap" class="hidden">
-      <div id="action-bar-label">Haciendo acción...</div>
-      <div class="action-bar"><div id="action-bar-fill"></div></div>
+      <div class="action-bar-card">
+        <div id="action-bar-label">Trabajando...</div>
+        <div class="action-bar-track"><div id="action-bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div id="joystick-zone"><div id="joystick-base"></div><div id="joystick-stick"></div></div>
+
+    <div id="touch-actions">
+      <button id="interact-btn" class="touch-btn primary hidden" onclick="Game.interact()">⚡ <span id="interact-text">Interactuar</span></button>
+      <div class="action-row">
+        <button id="btn-chat" class="touch-btn" onclick="Game.openChatPrompt()">💬</button>
+        <button id="btn-attack" class="touch-btn danger">👊 Golpear</button>
+        <button id="btn-sprint" class="touch-btn">🏃</button>
+      </div>
+      <div class="action-row">
+        <button id="btn-spawn-car" class="touch-btn hidden" onclick="Game.toggleMyCar()">🚗 Mi Carro</button>
+        <button id="btn-toggle-tank" class="touch-btn danger hidden" onclick="Game.toggleTank()">🛡️ Tanque</button>
+        <button id="btn-honk" class="touch-btn hidden">📢 Pitar</button>
+        <button id="btn-store-car" class="touch-btn hidden" onclick="Game.storeCurrentCar()">🅿️ Guardar</button>
+        <button id="btn-exit-car" class="touch-btn warn hidden" onclick="Game.exitVehicle()">🚪 Bajar</button>
+      </div>
     </div>
   </div>
 
-  <!-- Teléfono -->
   <div id="phone-modal" class="modal hidden">
-    <div class="modal-card phone-card">
-      <div class="modal-header">
-        <strong>📱 Teléfono</strong>
-        <button class="close-btn" onclick="PhoneUI.close()">✖</button>
-      </div>
+    <div class="phone-shell">
+      <div class="phone-header"><span>📱 Teléfono</span><button onclick="PhoneUI.close()">✕</button></div>
       <div class="phone-tabs">
-        <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">Red</button>
-        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">GPS</button>
-        <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">Chat</button>
-        <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">Bolsa</button>
-        <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">Banco</button>
-        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">Info</button>
+        <button class="phone-tab active" data-tab="social" onclick="PhoneUI.switchTab('social')">📣 Red</button>
+        <button class="phone-tab" data-tab="gps" onclick="PhoneUI.switchTab('gps')">🗺️ Mapa</button>
+        <button class="phone-tab" data-tab="contacts" onclick="PhoneUI.switchTab('contacts')">👥 Chat</button>
+        <button class="phone-tab" data-tab="bag" onclick="PhoneUI.switchTab('bag')">🎒 Bolsa</button>
+        <button class="phone-tab" data-tab="bank" onclick="PhoneUI.switchTab('bank')">🏦 Banco</button>
+        <button class="phone-tab" data-tab="stats" onclick="PhoneUI.switchTab('stats')">📊 Perfil</button>
       </div>
-      <div id="phone-content"></div>
+      <div id="phone-content" class="phone-body"></div>
     </div>
   </div>
 
-  <!-- Modal genérico -->
   <div id="action-modal" class="modal hidden">
     <div class="modal-card">
-      <div class="modal-header">
-        <strong id="modal-title">Acción</strong>
-        <button class="close-btn" onclick="Game.closeModal()">✖</button>
-      </div>
-      <div id="modal-body"></div>
+      <div class="modal-header"><h3 id="modal-title">Acción</h3><button onclick="Game.closeModal()">✕</button></div>
+      <div id="modal-body" class="modal-body"></div>
     </div>
   </div>
 
-  <!-- Pantalla de muerte / cárcel -->
-  <div id="death-screen" class="overlay hidden">
-    <div class="auth-card">
-      <h2 id="death-title">💀 INCONSCIENTE</h2>
-      <button class="btn-primary" onclick="Game.respawnAfterDown()">Reaparecer</button>
+  <div id="death-screen" class="modal hidden">
+    <div class="modal-card death-card">
+      <h2 id="death-title">💀 FUERA DE COMBATE</h2>
+      <p id="death-msg">Perdiste parte del dinero en mano. Tu bóveda en casa sigue a salvo.</p>
+      <button class="btn-primary" onclick="Game.respawnAfterDown()">Continuar</button>
     </div>
   </div>
-
-  <div id="toast-container"></div>
-
-  <!-- Librerías de Firebase (compat) -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
   <script src="js/config.js"></script>
   <script src="js/net.js"></script>
