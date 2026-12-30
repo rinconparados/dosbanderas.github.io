@@ -1,4 +1,4 @@
-/* APLICACIÓN PRINCIPAL: AUTH, MANDO DESACOPLADO DE CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
+/* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO CON CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA CON TODOS LOS BOTS, TELÉFONO, BOLSA Y GPS */
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo",
   switchTab(m) {
@@ -72,6 +72,7 @@ const BridgeWarEngine = {
     const pAlive = pBots.filter(a => !a.dead).length;
     const oAlive = oBots.filter(a => !a.dead).length;
 
+    // 1. Soldados (armyBots) corren al puente a defender/atacar
     World3D.armyBots.forEach(a => {
       if (a.dead) {
         if (now >= a.respawnAt) {
@@ -92,7 +93,7 @@ const BridgeWarEngine = {
       }
 
       const rivals = a.faction === "pueblo" ? oBots.filter(r => !r.dead) : pBots.filter(r => !r.dead);
-      let target = null, bestD = 36;
+      let target = null, bestD = 48;
       rivals.forEach(r => {
         const d = Math.hypot(r.mesh.position.x - a.mesh.position.x, r.mesh.position.z - a.mesh.position.z);
         if (d < bestD) { bestD = d; target = r; }
@@ -103,13 +104,9 @@ const BridgeWarEngine = {
         const dz = target.mesh.position.z - a.mesh.position.z;
         const dist = Math.hypot(dx, dz) || 1;
         a.mesh.rotation.y = Math.atan2(dx, dz);
-        if (dist > 7.5) {
-          const nx = a.mesh.position.x + (dx / dist) * 6.5 * dt;
-          const nz = a.mesh.position.z + (dz / dist) * 6.5 * dt;
-          if (nx >= a.minX && nx <= a.maxX) {
-            a.mesh.position.x = nx;
-            a.mesh.position.z = Math.max(-9, Math.min(9, nz));
-          }
+        if (dist > 6.5) {
+          a.mesh.position.x = Math.max(-18, Math.min(18, a.mesh.position.x + (dx / dist) * 7.5 * dt));
+          a.mesh.position.z = Math.max(-8.5, Math.min(8.5, a.mesh.position.z + (dz / dist) * 7.5 * dt));
         }
         a.hitCd = Math.max(0, (a.hitCd || 0) - dt);
         if (a.hitCd <= 0) {
@@ -129,13 +126,52 @@ const BridgeWarEngine = {
           }
         }
       } else {
-        a.mesh.position.x += a.dir * 4.5 * dt;
-        if (a.mesh.position.x > a.maxX) { a.mesh.position.x = a.maxX; a.dir = -1; }
-        if (a.mesh.position.x < a.minX) { a.mesh.position.x = a.minX; a.dir = 1; }
-        a.mesh.rotation.y = a.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+        const targetX = a.faction === "pueblo" ? -3 : 3;
+        const dx = targetX - a.mesh.position.x;
+        const dz = 0 - a.mesh.position.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        if (dist > 1.2) {
+          a.mesh.position.x += (dx / dist) * 7.5 * dt;
+          a.mesh.position.z += (dz / dist) * 7.5 * dt;
+          a.mesh.rotation.y = Math.atan2(dx, dz);
+        }
       }
-      World3D.animateHumanoid(a.mesh, 5, dt, null, false, a.hitCd > 0.7 ? 0.8 : 0, "gun");
+      World3D.animateHumanoid(a.mesh, 6.5, dt, null, false, a.hitCd > 0.7 ? 0.8 : 0, "gun");
     });
+
+    // 2. Policías y NPCs de ambos pueblos también corren al puente en guerra
+    if (state.war.active) {
+      World3D.policeBots.forEach((pb, i) => {
+        if (pb.dead) return;
+        const targetX = pb.city === "pueblo" ? -6 - (i % 2) * 3 : 6 + (i % 2) * 3;
+        const targetZ = (i % 2 === 0 ? -4 : 4);
+        const dx = targetX - pb.mesh.position.x;
+        const dz = targetZ - pb.mesh.position.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        if (dist > 1.2) {
+          pb.mesh.position.x += (dx / dist) * 8.2 * dt;
+          pb.mesh.position.z += (dz / dist) * 8.2 * dt;
+          pb.mesh.rotation.y = Math.atan2(dx, dz);
+          World3D.animateHumanoid(pb.mesh, 8.2, dt, null, false, 0, "gun");
+        }
+      });
+
+      World3D.npcs.forEach((n, i) => {
+        if (n.dead) return;
+        const isPueblo = i < 3;
+        const targetX = isPueblo ? -9 - (i % 3) * 2.2 : 9 + (i % 3) * 2.2;
+        const targetZ = (i % 2 === 0 ? -5.5 : 5.5);
+        const dx = targetX - n.mesh.position.x;
+        const dz = targetZ - n.mesh.position.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        if (dist > 1.2) {
+          n.mesh.position.x += (dx / dist) * 6.8 * dt;
+          n.mesh.position.z += (dz / dist) * 6.8 * dt;
+          n.mesh.rotation.y = Math.atan2(dx, dz);
+          World3D.animateHumanoid(n.mesh, 6.8, dt);
+        }
+      });
+    }
 
     if (state.war.active && (pAlive === 0 || oAlive === 0)) {
       const winner = pAlive > 0 ? "pueblo" : "orden";
@@ -713,6 +749,7 @@ const Game = {
 
       World3D.policeBots.forEach(pb => {
         if (pb.dead) { if (now >= pb.respawnAt) { pb.dead = false; pb.hp = 220; pb.mesh.visible = true; } return; }
+        if (state.war.active) return; // En guerra corren al puente con BridgeWarEngine
         const chasing = isWanted && !isHidden && pb.city === state.wantedCity;
         const dx = p.x - pb.mesh.position.x, dz = p.z - pb.mesh.position.z, dist = Math.hypot(dx, dz) || 1;
         if (chasing && dist < 34) {
@@ -743,6 +780,7 @@ const Game = {
 
       World3D.npcs.forEach(n => {
         if (n.dead) { if (now >= n.respawnAt) { n.dead = false; n.hp = 60; n.mesh.visible = true; } return; }
+        if (state.war.active) return; // En guerra corren al puente con BridgeWarEngine
         n.mesh.position.x += n.dir * 2.5 * dt;
         if (Math.abs(n.mesh.position.x - n.baseX) > 12) n.dir *= -1;
         n.mesh.rotation.y = n.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -1413,52 +1451,74 @@ const Game = {
     const rawMag = Math.hypot(moveRight, moveForward);
     const inputMag = Math.min(1, rawMag);
     const camYaw = World3D.camYawOffset || 0;
+
+    // Adelante = hacia donde mira la cámara; derecha = derecha de la pantalla
     const fwdX = Math.sin(camYaw), fwdZ = Math.cos(camYaw);
     const rightX = -Math.cos(camYaw), rightZ = Math.sin(camYaw);
 
     let worldMoveX = 0, worldMoveZ = 0;
+    let facingYaw = p.rotY;
+    const isReversing = moveForward < -0.15 && Math.abs(moveForward) >= Math.abs(moveRight);
+
     if (inputMag > 0.06) {
       const nx = moveRight / (rawMag || 1);
       const nz = moveForward / (rawMag || 1);
       worldMoveX = fwdX * nz + rightX * nx;
       worldMoveZ = fwdZ * nz + rightZ * nx;
+
+      // Al ir atrás retrocede en contra de la pantalla manteniendo el frente
+      facingYaw = isReversing
+        ? Math.atan2(-worldMoveX, -worldMoveZ)
+        : Math.atan2(worldMoveX, worldMoveZ);
     }
+
+    const turnSmooth = (cur, target, rate) => {
+      let diff = target - cur;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      return cur + diff * Math.min(1, dt * rate);
+    };
 
     if (state.inVehicle) {
       const c = state.inVehicle;
       if (inputMag > 0.06) {
-        const turnDir = moveForward >= -0.05 ? 1 : -1;
-        c.mesh.rotation.y -= moveRight * 2.2 * dt * turnDir;
-        const speed = GAME_CONFIG.carSpeed * (this.keys["shift"] ? 1.35 : 1) * moveForward;
-        const nx = c.mesh.position.x + Math.cos(c.mesh.rotation.y) * speed * dt;
-        const nz = c.mesh.position.z - Math.sin(c.mesh.rotation.y) * speed * dt;
-        if (World3D.canMoveTo(nx, nz, 1.8)) { c.mesh.position.x = nx; c.mesh.position.z = nz; }
+        const speed = GAME_CONFIG.carSpeed * (this.keys["shift"] ? 1.35 : 1) * (isReversing ? 0.65 : 1);
+        const nx = c.mesh.position.x + worldMoveX * speed * dt;
+        const nz = c.mesh.position.z + worldMoveZ * speed * dt;
+        if (World3D.canMoveTo(nx, nz, 1.8)) {
+          c.mesh.position.x = nx;
+          c.mesh.position.z = nz;
+        }
+        p.rotY = turnSmooth(p.rotY, facingYaw, 10);
+        c.mesh.rotation.y = p.rotY - Math.PI / 2;
       }
-      p.x = c.mesh.position.x; p.z = c.mesh.position.z; p.rotY = c.mesh.rotation.y;
+      p.x = c.mesh.position.x;
+      p.z = c.mesh.position.z;
       NetSync.updateDrivenCar(c.id, c.mesh.position.x, c.mesh.position.z, c.mesh.rotation.y, false, false);
     } else if (p.inTank && World3D.myTankMesh) {
       if (inputMag > 0.06) {
-        const moveYaw = Math.atan2(worldMoveX, worldMoveZ);
-        p.rotY = moveYaw;
-        const nx = p.x + worldMoveX * GAME_CONFIG.tankSpeed * dt;
-        const nz = p.z + worldMoveZ * GAME_CONFIG.tankSpeed * dt;
+        const speed = GAME_CONFIG.tankSpeed * (isReversing ? 0.7 : 1);
+        const nx = p.x + worldMoveX * speed * dt;
+        const nz = p.z + worldMoveZ * speed * dt;
         if (World3D.canMoveTo(nx, nz, 2.2)) { p.x = nx; p.z = nz; }
+        p.rotY = turnSmooth(p.rotY, facingYaw, 9);
       }
       World3D.myTankMesh.position.set(p.x, 0, p.z);
       World3D.myTankMesh.rotation.y = p.rotY - Math.PI / 2;
     } else {
       let speed = GAME_CONFIG.walkSpeed;
-      if ((state.sprinting || this.keys["shift"]) && p.energy > 2 && inputMag > 0.1) { speed = GAME_CONFIG.sprintSpeed; p.energy = Math.max(0, p.energy - dt * 12); }
+      if ((state.sprinting || this.keys["shift"]) && p.energy > 2 && inputMag > 0.1) {
+        speed = GAME_CONFIG.sprintSpeed;
+        p.energy = Math.max(0, p.energy - dt * 12);
+      }
       if (serverNow() < state.energyBoostUntil) speed *= GAME_CONFIG.economy.energyDrink.boostSpeedMult;
+      if (isReversing) speed *= 0.75;
+
       if (inputMag > 0.06) {
         const nx = p.x + worldMoveX * speed * dt;
         const nz = p.z + worldMoveZ * speed * dt;
         if (World3D.canMoveTo(nx, nz, 0.75)) { p.x = nx; p.z = nz; }
-        const targetYaw = Math.atan2(worldMoveX, worldMoveZ);
-        let diff = targetYaw - p.rotY;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        p.rotY += diff * Math.min(1, dt * 14);
+        p.rotY = turnSmooth(p.rotY, facingYaw, 14);
       }
       World3D.playerMesh.position.set(p.x, 0, p.z);
       World3D.playerMesh.rotation.y = p.rotY;
