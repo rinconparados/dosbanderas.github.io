@@ -71,6 +71,7 @@ const NetSync = {
       cars: {},
       policeCars: {},
       policeBots: {},
+      armyBots: {},
       npcs: {},
       cows: {},
       bulls: {},
@@ -87,11 +88,15 @@ const NetSync = {
     World3D.policeBots.forEach(pb => {
       payload.policeBots[pb.id] = { x: r1(pb.mesh.position.x), z: r1(pb.mesh.position.z), r: r1(pb.mesh.rotation.y), d: pb.dead ? 1 : 0, h: pb.hp };
     });
+    World3D.armyBots.forEach(a => {
+      if (!a.id) return;
+      payload.armyBots[a.id] = { x: r1(a.mesh.position.x), z: r1(a.mesh.position.z), r: r1(a.mesh.rotation.y), d: a.dead ? 1 : 0, h: a.hp ?? 140 };
+    });
     World3D.npcs.forEach(n => {
       payload.npcs[n.id] = { x: r1(n.mesh.position.x), z: r1(n.mesh.position.z), r: r1(n.mesh.rotation.y), d: n.dead ? 1 : 0, h: n.hp };
     });
     World3D.cows.forEach(c => {
-      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y) };
+      payload.cows[c.id] = { x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y), d: c.dead ? 1 : 0, h: c.hp ?? 75 };
     });
     World3D.bulls.forEach(b => {
       payload.bulls[b.id] = { x: r1(b.mesh.position.x), z: r1(b.mesh.position.z), r: r1(b.mesh.rotation.y), d: b.dead ? 1 : 0, h: b.hp };
@@ -99,7 +104,7 @@ const NetSync = {
     World3D.streetDogs.forEach(d => {
       payload.dogs[d.id] = { x: r1(d.mesh.position.x), z: r1(d.mesh.position.z), r: r1(d.mesh.rotation.y), t: d.tamed ? 1 : 0 };
     });
-    this.db.ref("world/entities").set(payload);
+    this.db.ref("world/entities").update(payload);
   },
 
   listenEntities() {
@@ -128,7 +133,7 @@ const NetSync = {
 
   broadcastShot(x, z, rotY, isTank = false) {
     if (!this.enabled || !state.playerId) return;
-    this.db.ref("shots").push({ by: state.playerId, x: r1(x), z: r1(z), r: r1(rotY), tank: isTank ? 1 : 0, ts: serverNow() });
+    this.db.ref("shots").push({ by: state.playerId, byUser: state.player.user, x: r1(x), z: r1(z), r: r1(rotY), tank: isTank ? 1 : 0, ts: serverNow() });
   },
 
   listenShots() {
@@ -137,6 +142,8 @@ const NetSync = {
       if (!s || !state.started) return;
       if (s.by === state.playerId) return;
       if (serverNow() - (s.ts || 0) > 2500) return;
+      state.otherAttackUntil[s.by] = serverNow() + 280;
+      if (s.byUser) state.otherAttackUntil[s.byUser] = serverNow() + 280;
       if (window.World3D) {
         World3D.spawnTracer(s.x, s.z, s.r, !!s.tank);
         const dist = Math.hypot(s.x - state.player.x, s.z - state.player.z);
@@ -255,12 +262,7 @@ const NetSync = {
   spawnWorldEvent() {
     if (!this.enabled || !state.isHost) return;
     const ev = {
-      x: 0,
-      z: 0,
-      reward: 95000,
-      claimed: false,
-      claimedBy: null,
-      expiresAt: serverNow() + 90000
+      x: 0, z: 0, reward: 95000, claimed: false, claimedBy: null, expiresAt: serverNow() + 90000
     };
     this.db.ref("world/event").set(ev);
     this.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: "💰 ¡Camión blindado con $95.000 apareció en el puente!" });
@@ -298,6 +300,7 @@ const NetSync = {
           this.db.ref("combatHits/" + k + "/applied").set(true);
           if (state.war.active && h.fromFaction && h.fromFaction === state.player.faction) return;
           if (serverNow() < (state.player.hiddenUntil || 0)) return;
+          state.otherAttackUntil[h.from] = serverNow() + 280;
           const dmg = state.player.inTank ? Math.max(2, Math.round(Number(h.dmg || 15) * 0.25)) : Number(h.dmg || 15);
           state.player.hp = Math.max(0, state.player.hp - dmg);
           state.shakeTime = 0.25;
