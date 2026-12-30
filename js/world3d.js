@@ -17,6 +17,8 @@ window.World3D = {
 
   init() {
     if (this.renderer) return;
+    this.colliders = [];
+    this.places = [];
     this.mapBuildings = [];
     const container = document.getElementById("game-container");
     this.scene = new THREE.Scene();
@@ -387,7 +389,6 @@ window.World3D = {
       { kind: "empty_lot", label: "Lote Pueblo", price: 135000 }
     ]);
 
-    // Ley de oro: cuadra del Mercado Clandestino completa con 6 espacios (sin cuadra vacía)
     this.buildBlock6(-89, -115, "p_bm", [
       { kind: "building", id: "black_market", label: "Clandestino (Nv 6+)", emoji: "🕶️", type: "illegal", color: 0x18181b, h: 3.8 },
       { kind: "empty_lot", label: "Lote Norte", price: 150000 },
@@ -980,7 +981,6 @@ window.World3D = {
 
   buildTraffic() {
     const specs = [
-      // Avenida / Calles (E-O, ambos sentidos)
       { id: "car_0", axis: "x", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
       { id: "car_1", axis: "x", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
       { id: "car_2", axis: "x", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
@@ -989,7 +989,6 @@ window.World3D = {
       { id: "car_5", axis: "x", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
       { id: "car_6", axis: "x", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
       { id: "car_7", axis: "x", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false },
-      // Carreras (N-S, ambos sentidos)
       { id: "car_8",  axis: "z", x: -66.2, dir: 1,  z: -115, color: 0xf97316, isTaxi: false },
       { id: "car_9",  axis: "z", x: -69.8, dir: -1, z: 115,  color: 0x06b6d4, isTaxi: true },
       { id: "car_10", axis: "z", x: 66.2,  dir: 1,  z: -115, color: 0x8b5cf6, isTaxi: false },
