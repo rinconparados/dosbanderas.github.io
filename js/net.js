@@ -1,6 +1,6 @@
-/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, RADIO Y ESCONDITES */
+/* SINCRONIZACIÓN FIREBASE: HOST AUTOMÁTICO, ENTIDADES, DISPAROS, BOCINAS, RADIO Y ESCONDITES */
 const NetSync = {
-  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null,
+  db: null, enabled: false, _discSet: false, _chatRef: null, _chatCb: null, _lastHornSent: 0,
 
   init() {
     try {
@@ -11,6 +11,7 @@ const NetSync = {
       this.listenHost();
       this.listenEntities();
       this.listenShots();
+      this.listenHorns();
       this.listenPosts();
       this.listenPlayers();
       this.listenUsers();
@@ -142,6 +143,25 @@ const NetSync = {
     });
   },
 
+  broadcastHorn(x, z) {
+    if (!this.enabled || !state.playerId) return;
+    const now = Date.now();
+    if (now - this._lastHornSent < (GAME_CONFIG.audio?.hornCooldownMs || 320)) return;
+    this._lastHornSent = now;
+    this.db.ref("horns").push({ by: state.playerId, x: r1(x), z: r1(z), ts: serverNow() });
+  },
+
+  listenHorns() {
+    this.db.ref("horns").limitToLast(10).on("child_added", snap => {
+      const h = snap.val();
+      if (!h || !state.started) return;
+      if (h.by === state.playerId) return;
+      if (serverNow() - (h.ts || 0) > 1500) return;
+      const dist = Math.hypot(h.x - state.player.x, h.z - state.player.z);
+      SoundFX.honk(SoundFX.volForDist(dist, 48));
+    });
+  },
+
   listenUsers() {
     this.db.ref("users").on("value", snap => { state.allUsers = snap.val() || {}; });
   },
@@ -183,7 +203,10 @@ const NetSync = {
       const now = serverNow();
       Object.entries(data).forEach(([id, p]) => {
         if (p.chat && p.chatTs && now - p.chatTs < 8000) {
-          state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
+          const cur = state.chatBubbles[id];
+          if (!cur || p.chatTs > cur.ts) {
+            state.chatBubbles[id] = { text: p.chat, ts: p.chatTs };
+          }
         }
       });
       if (window.World3D && World3D.scene) World3D.syncOtherPlayers(data);
@@ -196,26 +219,28 @@ const NetSync = {
     const bubble = state.chatBubbles[state.playerId];
     const activeChat = bubble && (now - bubble.ts < 8000) ? bubble : null;
     const chatStr = activeChat ? activeChat.text : "";
+    const chatTs = activeChat ? activeChat.ts : 0;
     const carId = state.inVehicle?.id || "";
     const hasDog = state.player.hasDog ? 1 : 0;
     const hid = now < (state.player.hiddenUntil || 0) ? 1 : 0;
     const wnt = now < (state.player.wantedUntil || 0) ? 1 : 0;
     const spk = state.radioOn && (state.player.bag.parlante || 0) > 0 ? 1 : 0;
     const rst = state.radioStation || 0;
+    const rStart = spk ? Math.round(state.radioSyncStart || 0) : 0;
     const rx = r1(x), rz = r1(z), rr = r1(rotY);
 
     const lp = state.lastSentPos;
-    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && carId === lp.car && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst) return;
-    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, car: carId, dog: hasDog, hid, wnt, spk, rst };
+    if (!force && rx === lp.x && rz === lp.z && rr === lp.r && chatStr === lp.chat && chatTs === lp.chatTs && carId === lp.car && hasDog === lp.dog && hid === lp.hid && wnt === lp.wnt && spk === lp.spk && rst === lp.rst && rStart === lp.rStart) return;
+    state.lastSentPos = { x: rx, z: rz, r: rr, chat: chatStr, chatTs, car: carId, dog: hasDog, hid, wnt, spk, rst, rStart };
 
     const ref = this.db.ref("players/" + state.playerId);
     ref.update({
       user: state.player.user, name: state.player.name, gender: state.player.gender || "hombre",
       faction: state.player.faction, verified: state.player.verified || state.player.level >= 10,
       isPolice: !!state.player.isPolice, power: state.player.power || 0,
-      hasDog, hid, wnt, spk, rst,
+      hasDog, hid, wnt, spk, rst, rStart,
       x: rx, z: rz, rotY: rr, carId,
-      chat: chatStr, chatTs: activeChat ? activeChat.ts : 0,
+      chat: chatStr, chatTs,
       ts: now
     });
     if (!this._discSet) {
@@ -342,10 +367,11 @@ const NetSync = {
 
   sendPrivateMsg(peer, text) {
     if (!this.enabled || !peer || !text) return;
+    const ts = serverNow();
     this.db.ref("chats/" + this.chatRoomId(state.player.user, peer)).push({
-      from: state.player.user, name: state.player.name, text, ts: serverNow()
+      from: state.player.user, name: state.player.name, text, ts
     });
-    state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts: serverNow() };
+    state.chatBubbles[state.playerId] = { text: `💬 ${text}`, ts };
     this.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
   },
 
