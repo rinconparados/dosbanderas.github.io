@@ -125,8 +125,9 @@ const PhoneUI = {
     const inp = document.getElementById("post-input");
     const txt = (inp?.value || "").trim();
     if (!txt) return;
+    const ts = serverNow();
     NetSync.publishPost({ author: state.player.name, faction: state.player.faction, verified: state.player.verified || state.player.level >= 10, type: "user", scope: this.socialFilter, text: txt.slice(0, 140) });
-    state.chatBubbles[state.playerId] = { text: `📢 ${txt.slice(0, 60)}`, ts: serverNow() };
+    state.chatBubbles[state.playerId] = { text: `📢 ${txt.slice(0, 60)}`, ts };
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     inp.value = ""; SoundFX.play(660, 0.06);
   },
@@ -286,12 +287,10 @@ function drawMiniMap() {
   const toX = (wx) => (wx - state.player.x) * scale;
   const toY = (wz) => (wz - state.player.z) * scale;
 
-  // Zonas urbanas suaves sin cuadritos en el bosque
   ctx.fillStyle = "#1e293b";
   ctx.fillRect(toX(-158), toY(-145), 146 * scale, 290 * scale);
   ctx.fillRect(toX(12), toY(-145), 146 * scale, 290 * scale);
 
-  // Edificios, lotes, obras y parques en el minimapa
   (World3D.mapBuildings || []).forEach(b => {
     ctx.fillStyle =
       b.type === "governor" ? "#eab308" :
@@ -302,16 +301,13 @@ function drawMiniMap() {
     ctx.fillRect(toX(b.x - b.w / 2), toY(b.z - b.d / 2), b.w * scale, b.d * scale);
   });
 
-  // Río
   ctx.fillStyle = "#0ea5e9";
   ctx.fillRect(toX(GAME_CONFIG.riverMinX), toY(-205), (GAME_CONFIG.riverMaxX - GAME_CONFIG.riverMinX) * scale, 410 * scale);
 
-  // Avenidas principales
   ctx.fillStyle = "#475569";
   [-138, -92, -46, 0, 46, 92, 138].forEach(z => ctx.fillRect(toX(-156), toY(z - 4.5), 312 * scale, 9 * scale));
   [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => ctx.fillRect(toX(x - 4), toY(-142), 8 * scale, 284 * scale));
 
-  // Ruta GPS
   if (state.gpsTarget) {
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 3;
@@ -353,21 +349,25 @@ const Game = {
   honkCar() {
     if (!state.inVehicle) return showToast("Súbete a un carro para pitar");
     SoundFX.honk(1);
+    NetSync.broadcastHorn(state.player.x, state.player.z);
   },
   startHonkHold() {
     if (!state.inVehicle) return showToast("Súbete a un carro para pitar");
     this.stopHonkHold();
-    SoundFX.honk(1);
+    SoundFX.setHornHold(true, 1);
+    NetSync.broadcastHorn(state.player.x, state.player.z);
     this._honkTimer = setInterval(() => {
       if (!state.inVehicle) return this.stopHonkHold();
-      SoundFX.honk(1);
-    }, 260);
+      SoundFX.setHornHold(true, 1);
+      NetSync.broadcastHorn(state.player.x, state.player.z);
+    }, 300);
   },
   stopHonkHold() {
     if (this._honkTimer) {
       clearInterval(this._honkTimer);
       this._honkTimer = null;
     }
+    SoundFX.setHornHold(false);
   },
   setWanted() {
     const nowMs = serverNow();
@@ -411,10 +411,10 @@ const Game = {
     const range = isGun ? 30 : 4.4;
     const dmg = isGun ? 32 : 10 + Math.floor(state.player.strength * 0.4);
     if (isGun) {
-      SoundFX.shot();
+      SoundFX.shot(1);
       World3D.spawnTracer(state.player.x, state.player.z, state.player.rotY);
       NetSync.broadcastShot(state.player.x, state.player.z, state.player.rotY);
-    } else SoundFX.hit();
+    } else SoundFX.hit(1);
 
     if (state.player.hasDog) SoundFX.bark(0.9);
 
@@ -873,63 +873,109 @@ function setupControls() {
   sprintBtn.addEventListener("pointerup", () => { state.sprinting = false; sprintBtn.classList.remove("active"); });
 }
 
+/* Reutilización de nodos DOM para evitar parpadeo en burbujas de chat y etiquetas */
+const _labelNodes = {
+  places: new Map(),
+  players: new Map(),
+  bubbles: new Map()
+};
+
+function _syncTagNode(map, key, className, text, sp, animateOnce = false) {
+  let el = map.get(key);
+  if (!sp) {
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    map.delete(key);
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.className = className;
+    if (animateOnce) el.classList.add("bubble-enter");
+    document.getElementById("labels-layer").appendChild(el);
+    map.set(key, el);
+  }
+  if (el.textContent !== text) el.textContent = text;
+  el.style.left = `${sp.x}px`;
+  el.style.top = `${sp.y}px`;
+}
+
 function updateLabels() {
   const layer = document.getElementById("labels-layer");
   if (!layer || !World3D.camera) return;
-  let html = "";
   const now = serverNow();
   const proj = (x, y, z) => {
     const v = new THREE.Vector3(x, y, z).project(World3D.camera);
     return v.z > 1 ? null : { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
   };
-  const myB = state.chatBubbles[state.playerId];
-  if (myB && now - myB.ts < 8000) {
-    const sp = proj(state.player.x, 4.1, state.player.z);
-    if (sp) html += `<div class="chat-bubble" style="left:${sp.x}px;top:${sp.y}px">${myB.text.replace(/</g, "&lt;")}</div>`;
-  }
-  World3D.places.forEach(p => {
+
+  const activePlaces = new Set();
+  World3D.places.forEach((p, idx) => {
     if (p.spotRef && !p.spotRef.mesh.visible) return;
     const px = p.cowRef ? p.cowRef.mesh.position.x : p.dogRef ? p.dogRef.mesh.position.x : p.x;
     const pz = p.cowRef ? p.cowRef.mesh.position.z : p.dogRef ? p.dogRef.mesh.position.z : p.z;
     if (p.dogRef && p.dogRef.tamed) return;
     if (Math.hypot(px - state.player.x, pz - state.player.z) < 22) {
-      const sp = proj(px, 4.2, pz);
-      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${p.emoji || ""} ${p.label}</div>`;
+      const key = "p_" + (p.id || idx);
+      activePlaces.add(key);
+      _syncTagNode(_labelNodes.places, key, "place-tag", `${p.emoji || ""} ${p.label}`, proj(px, 4.2, pz));
     }
   });
-  World3D.policeBots.forEach(pb => {
+  World3D.policeBots.forEach((pb, i) => {
     if (pb.dead) return;
     if (Math.hypot(pb.mesh.position.x - state.player.x, pb.mesh.position.z - state.player.z) < 28) {
-      const sp = proj(pb.mesh.position.x, 3.6, pb.mesh.position.z);
-      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${pb.label || "👮 Policía"}</div>`;
+      const key = "pb_" + (pb.id || i);
+      activePlaces.add(key);
+      _syncTagNode(_labelNodes.places, key, "place-tag", pb.label || "👮 Policía", proj(pb.mesh.position.x, 3.6, pb.mesh.position.z));
     }
   });
-  World3D.armyBots.forEach(ab => {
+  World3D.armyBots.forEach((ab, i) => {
     if (Math.hypot(ab.mesh.position.x - state.player.x, ab.mesh.position.z - state.player.z) < 30) {
-      const sp = proj(ab.mesh.position.x, 3.6, ab.mesh.position.z);
-      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${ab.label}</div>`;
+      const key = "ab_" + i;
+      activePlaces.add(key);
+      _syncTagNode(_labelNodes.places, key, "place-tag", ab.label, proj(ab.mesh.position.x, 3.6, ab.mesh.position.z));
     }
   });
-  World3D.workerBots.forEach(wb => {
+  World3D.workerBots.forEach((wb, i) => {
     if (Math.hypot(wb.mesh.position.x - state.player.x, wb.mesh.position.z - state.player.z) < 24) {
-      const sp = proj(wb.mesh.position.x, 3.6, wb.mesh.position.z);
-      if (sp) html += `<div class="place-tag" style="left:${sp.x}px;top:${sp.y}px">${wb.label}</div>`;
+      const key = "wb_" + i;
+      activePlaces.add(key);
+      _syncTagNode(_labelNodes.places, key, "place-tag", wb.label, proj(wb.mesh.position.x, 3.6, wb.mesh.position.z));
     }
   });
+  for (const [key, el] of _labelNodes.places.entries()) {
+    if (!activePlaces.has(key)) { el.remove(); _labelNodes.places.delete(key); }
+  }
+
+  const activePlayers = new Set();
+  const activeBubbles = new Set();
+
+  const myB = state.chatBubbles[state.playerId];
+  if (myB && now - myB.ts < 8000) {
+    const bKey = state.playerId + "_" + myB.ts;
+    activeBubbles.add(bKey);
+    _syncTagNode(_labelNodes.bubbles, bKey, "chat-bubble", myB.text, proj(state.player.x, 4.1, state.player.z), true);
+  }
+
   Object.entries(state.otherPlayers).forEach(([id, op]) => {
     if (op.hid) return;
     const m = World3D.otherMeshes[id];
     const ox = m ? m.position.x : op.x, oz = m ? m.position.z : op.z;
-    const p = proj(ox, 3.4, oz);
-    if (!p) return;
-    html += `<div class="name-tag" style="left:${p.x}px;top:${p.y}px">${op.name} ${op.verified ? "✓" : ""}</div>`;
+    activePlayers.add(id);
+    _syncTagNode(_labelNodes.players, id, "name-tag", `${op.name} ${op.verified ? "✓" : ""}`, proj(ox, 3.4, oz));
     const ob = state.chatBubbles[id];
     if (ob && now - ob.ts < 8000) {
-      const bp = proj(ox, 4.3, oz);
-      if (bp) html += `<div class="chat-bubble" style="left:${bp.x}px;top:${bp.y}px">${ob.text.replace(/</g, "&lt;")}</div>`;
+      const bKey = id + "_" + ob.ts;
+      activeBubbles.add(bKey);
+      _syncTagNode(_labelNodes.bubbles, bKey, "chat-bubble", ob.text, proj(ox, 4.3, oz), true);
     }
   });
-  layer.innerHTML = html;
+
+  for (const [key, el] of _labelNodes.players.entries()) {
+    if (!activePlayers.has(key)) { el.remove(); _labelNodes.players.delete(key); }
+  }
+  for (const [key, el] of _labelNodes.bubbles.entries()) {
+    if (!activeBubbles.has(key)) { el.remove(); _labelNodes.bubbles.delete(key); }
+  }
 }
 
 let lastTime = performance.now();
@@ -979,23 +1025,36 @@ function animate(now) {
   World3D.windowLights.forEach(wm => wm.color.setHex(nightAmt > 0.4 ? 0xfde047 : 0x334155));
 
   if (state.radioOn && (state.player.bag.parlante || 0) > 0) {
-    SoundFX.tickRadio(state.radioStation, 0.8);
+    SoundFX.tickRadio(state.radioStation, 0.85, state.radioSyncStart);
   } else {
-    let bestVol = 0, bestSt = 0;
+    let bestVol = 0, bestSt = 0, bestStart = null;
     Object.values(state.otherPlayers).forEach(op => {
       if (!op.spk) return;
       const d = Math.hypot(op.x - state.player.x, op.z - state.player.z);
-      const v = SoundFX.volForDist(d, 38);
-      if (v > bestVol) { bestVol = v; bestSt = op.rst || 0; }
+      const v = SoundFX.volForDist(d, 42);
+      if (v > bestVol) { bestVol = v; bestSt = op.rst || 0; bestStart = op.rStart ?? null; }
     });
-    if (bestVol > 0.03) SoundFX.tickRadio(bestSt, bestVol);
+    if (bestVol > 0.03) SoundFX.tickRadio(bestSt, bestVol, bestStart);
     else SoundFX.stopRadioAudio();
   }
 
+  // Sirena de patrullas cercanas por distancia
+  let sirenVol = 0;
+  World3D.policeCars.forEach(pc => {
+    if (pc.dead) return;
+    const d = Math.hypot(pc.mesh.position.x - state.player.x, pc.mesh.position.z - state.player.z);
+    const isChasing = sNow < (state.player.wantedUntil || 0) && pc.city === (state.player.x < 0 ? "pueblo" : "orden");
+    const v = SoundFX.volForDist(d, isChasing ? 55 : 28) * (isChasing ? 1 : 0.45);
+    if (v > sirenVol) sirenVol = v;
+  });
+  SoundFX.tickSiren(sirenVol);
+
   if (now - Game.lastAmbientSfx > 9500) {
     Game.lastAmbientSfx = now;
-    const nearCar = World3D.traffic.find(c => Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 35);
-    if (nearCar && Math.random() < 0.5) SoundFX.honk(SoundFX.volForDist(Math.hypot(nearCar.mesh.position.x - state.player.x, nearCar.mesh.position.z - state.player.z), 40));
+    if (!state.inVehicle) {
+      const nearCar = World3D.traffic.find(c => Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 35);
+      if (nearCar && Math.random() < 0.5) SoundFX.honk(SoundFX.volForDist(Math.hypot(nearCar.mesh.position.x - state.player.x, nearCar.mesh.position.z - state.player.z), 40));
+    }
     const nearCow = World3D.cows.find(c => Math.hypot(c.mesh.position.x - state.player.x, c.mesh.position.z - state.player.z) < 30);
     if (nearCow && Math.random() < 0.4) SoundFX.moo(SoundFX.volForDist(Math.hypot(nearCow.mesh.position.x - state.player.x, nearCow.mesh.position.z - state.player.z), 35));
   }
@@ -1290,7 +1349,6 @@ function animate(now) {
     });
   }
 
-  // Persecución policial a pie: misma ciudad mientras estés buscado y NO oculto
   World3D.policeBots.forEach(pb => {
     if (pb.dead || pb.city !== playerCity) return;
     if (isWanted) {
@@ -1314,7 +1372,6 @@ function animate(now) {
     }
   });
 
-  // Ejército del puente: anclado a su ciudad; solo persigue si entras a la ciudad rival a tu facción
   if (state.armyHitCd > 0) state.armyHitCd -= dt;
   const inEnemyCity = playerCity !== state.player.faction;
   World3D.armyBots.forEach(a => {
