@@ -9,12 +9,64 @@ const GAME_CONFIG = {
   walkSpeed: 8.5,
   sprintSpeed: 15,
   carSpeed: 26,
-  rodRentCost: 500,
+  tankSpeed: 14.5,
+  rodRentCost: 1500,
   netPlayerMs: 100,                          // Envío rápido de posición (10/seg)
   netHostMs: 140,                            // Host sincroniza entidades en vivo
   postTtlUserMs: 2 * 24 * 60 * 60 * 1000,    // 2 días
   postTtlSystemMs: 2 * 60 * 60 * 1000,       // 2 horas
   policeGiveUpGameHours: 1.5,                // Hora y media DEL JUEGO sin atraparte
+  warIdleEndGameHours: 1.0,                  // Fin de guerra si no hay ataques por 1h del juego
+  warCycleGameHours: 24.0,                   // Pelea periódica cada 24h del juego
+  tollCost: 3500,                            // Peaje al cruzar el puente (fuera de guerra)
+  houseTaxRate: 0.04,                        // Impuesto periódico por propiedad
+  economy: {
+    shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
+    hardware: { parlante: 48000, balde: 14000, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000 },
+    blackMarket: {
+      cuchillo: 65000,
+      pistola: 195000,
+      municionPesada: 85000,
+      antorcha: 140000,
+      explosivo: 260000
+    },
+    vehicles: {
+      carPrice: 145000,
+      carSellRefund: 65000,
+      tankMinLevel: 20,
+      tankPrice: 1850000,
+      tankBaseDamage: 14,
+      tankDamagePerLevel: 2.2,
+      tankRamBaseDamage: 10,
+      tankRamPerLevel: 1.8
+    },
+    gym: {
+      cost: 12000,
+      cooldownMs: 25000,
+      energyCost: 22,
+      maxStrength: 45,
+      hpPerStrength: 2
+    },
+    energyDrink: {
+      boostEnergy: 45,
+      boostSpeedMult: 1.25,
+      boostDurationMs: 14000,
+      crashThirst: 28,
+      crashEnergyDrain: 18
+    },
+    houses: {
+      levels: {
+        1: { name: "Base", maxHp: 320, defense: 0.12, roofTurret: false, alarm: false, vaultSlots: 4, upgradeCost: 0 },
+        2: { name: "2.º Piso", maxHp: 850, defense: 0.32, roofTurret: false, alarm: false, vaultSlots: 8, upgradeCost: 280000 },
+        3: { name: "Búnker + Alarma", maxHp: 2200, defense: 0.58, roofTurret: true, alarm: true, vaultSlots: 14, upgradeCost: 620000 }
+      },
+      turretRange: 26,
+      turretDamage: 16,
+      turretCooldownMs: 1300,
+      burnDurationMs: 45000,
+      govRepairCost: 45000
+    }
+  },
   audio: {
     shotSrc: "shot.mp3",
     hornSrc: "horn.mp3",
@@ -75,7 +127,23 @@ const state = {
   radioSyncStart: 0,
   wantedCity: null,
   wantedStartGameTime: 0,
-  lastSentPos: { x: 0, z: 0, r: 0, chat: "", chatTs: 0, car: "", dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0, rStart: 0 },
+  lastGymAt: 0,
+  energyCrashAt: 0,
+  energyBoostUntil: 0,
+  lastTaxGameDay: -1,
+  lastPresidentPostDay: -1,
+  lastTollCrossedSide: null,
+  war: {
+    active: false,
+    startedAtGameHours: 0,
+    lastAttackGameHours: 0,
+    nextWarGameHours: 24,
+    bridgeBreachedBy: null,
+    attackerFaction: null
+  },
+  govFunds: { pueblo: 120000, orden: 120000 },
+  burningHouses: {},
+  lastSentPos: { x: 0, z: 0, r: 0, chat: "", chatTs: 0, car: "", tank: 0, dog: 0, hid: 0, wnt: 0, spk: 0, rst: 0, rStart: 0 },
   remoteEntities: {
     cars: {},
     policeCars: {},
@@ -90,17 +158,21 @@ const state = {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
     verified: false, isPolice: false,
     hp: 100, hunger: 100, thirst: 100, energy: 100,
-    strength: 10, level: 1, xp: 0, power: 0, money: 15000,
+    strength: 10, level: 1, xp: 0, power: 0, money: 25000,
     bag: {
       pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1,
       botiquin: 0, ganzua: 1, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
-      parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0
+      parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0,
+      municionPesada: 0, antorcha: 0, explosivo: 0
     },
+    vault: { money: 0, items: {} },
     hasDog: false,
     equippedWeapon: null,
     rodUses: 0,
     ownedCar: null,
     garagedCar: null,
+    ownedTank: null,
+    inTank: false,
     children: [],
     contacts: [],
     wantedUntil: 0,
@@ -110,6 +182,7 @@ const state = {
   },
   inVehicle: null,
   myCarMesh: null,
+  myTankMesh: null,
   sprinting: false,
   camMode: 0,
   bridgeFlag: "libre",
@@ -135,7 +208,22 @@ const cleanUser = (u) => (u || "").trim().toLowerCase().replace(/[^a-z0-9_]/g, "
 const r1 = (n) => Math.round((n || 0) * 10) / 10;
 
 function getMaxHP() {
-  return 100 + Math.max(0, state.player.strength - 10) * 2;
+  const eco = GAME_CONFIG.economy.gym;
+  const strBonus = Math.min(eco.maxStrength - 10, Math.max(0, state.player.strength - 10)) * eco.hpPerStrength;
+  const lvlBonus = Math.max(0, (state.player.level || 1) - 1) * 4;
+  return 100 + strBonus + lvlBonus;
+}
+
+function getTankDamage(level = state.player.level) {
+  const t = GAME_CONFIG.economy.vehicles;
+  const extraLvls = Math.max(0, (level || 1) - t.tankMinLevel);
+  return Math.round(t.tankBaseDamage + extraLvls * t.tankDamagePerLevel);
+}
+
+function getTankRamDamage(level = state.player.level) {
+  const t = GAME_CONFIG.economy.vehicles;
+  const extraLvls = Math.max(0, (level || 1) - t.tankMinLevel);
+  return Math.round(t.tankRamBaseDamage + extraLvls * t.tankRamPerLevel);
 }
 
 function getPayMultiplier() {
@@ -255,7 +343,6 @@ const SoundFX = {
       const now = this.ctx.currentTime;
       const v = Math.min(1, vol);
 
-      // Golpe grave (punch)
       const punchOsc = this.ctx.createOscillator();
       const punchGain = this.ctx.createGain();
       punchOsc.type = "triangle";
@@ -268,7 +355,6 @@ const SoundFX = {
       punchOsc.start(now);
       punchOsc.stop(now + 0.17);
 
-      // Detonación filtrada (ruido blanco con caída rápida)
       if (this._noiseBuffer) {
         const noise = this.ctx.createBufferSource();
         noise.buffer = this._noiseBuffer;
