@@ -1,4 +1,5 @@
 /* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
+alert("Dos Banderas - app.js v1")
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
   switchTab(m) {
@@ -554,8 +555,8 @@ const Game = {
   computeCameraRelativeMove(forward, right, camYaw) {
     const fwdX = Math.sin(camYaw);
     const fwdZ = Math.cos(camYaw);
-    const rightX = -Math.cos(camYaw);
-    const rightZ = Math.sin(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
     const dx = fwdX * forward + rightX * right;
     const dz = fwdZ * forward + rightZ * right;
     const mag = Math.hypot(dx, dz);
@@ -565,6 +566,7 @@ const Game = {
     const dirZ = dz / mag;
     return { mag: clamped, dirX, dirZ, angle: Math.atan2(dirX, dirZ) };
   },
+
 
   useWeapon() {
     if (state.dead || state.busyAction) return;
