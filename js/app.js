@@ -1,5 +1,5 @@
 /* APLICACIÓN PRINCIPAL: AUTH, MANDO DESACOPLADO DE CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TAXIS, GANADERÍA Y GPS */
-alert("✅ Script v3");
+alert("✅ Script v1");
 
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
@@ -962,7 +962,6 @@ const Game = {
         c.mesh.visible = true;
         if (c.parked) return;
 
-        // Parada de taxi para recoger/dejar NPCs dentro de su ciudad
         if (c.isTaxi && (c.taxiStopTimer || 0) > 0) {
           c.taxiStopTimer = Math.max(0, c.taxiStopTimer - dt);
           if (c.taxiStopTimer === 0 && c.passengerBot) {
@@ -997,7 +996,6 @@ const Game = {
             c.mesh.rotation.y = c.dir === 1 ? -Math.PI / 2 : Math.PI / 2;
           }
 
-          // Giro irregular entre cuadras sin salir de su ciudad
           c.turnCd = Math.max(0, (c.turnCd || 0) - dt);
           if (c.turnCd <= 0) {
             const nearIx = roadXs.find(ix => Math.abs(ix - c.mesh.position.x) < 2.2);
@@ -1009,7 +1007,6 @@ const Game = {
             }
           }
 
-          // NPCs paran el taxi
           if (c.isTaxi && !c.passengerBot && Math.random() < 0.015) {
             const hailer = World3D.npcs.find(n => !n.dead && !n.inTaxi && n.faction === c.city &&
               Math.hypot(n.mesh.position.x - c.mesh.position.x, n.mesh.position.z - c.mesh.position.z) < 7.5);
@@ -1164,7 +1161,6 @@ const Game = {
       }
       if (n.inTaxi) return;
       if (state.isHost) {
-        // Apoyo en guerra: corren hacia el puente
         if (state.war.active) {
           const goalX = n.faction === "pueblo" ? -8 : 8;
           const dx = goalX - n.mesh.position.x, dz = 0 - n.mesh.position.z, dist = Math.hypot(dx, dz) || 1;
@@ -1186,7 +1182,6 @@ const Game = {
           return;
         }
 
-        // Peleas callejeras ocasionales entre NPCs
         if (!n.fightTarget && Math.random() < 0.002) {
           const other = World3D.npcs.find(o => o.id !== n.id && !o.dead && !o.inTaxi &&
             Math.hypot(o.mesh.position.x - n.mesh.position.x, o.mesh.position.z - n.mesh.position.z) < 9);
@@ -1218,7 +1213,6 @@ const Game = {
           return;
         }
 
-        // Regeneración fuera de pelea y caminata entre cuadras
         if (n.hp < 60 && now - (n.lastHitAt || 0) > 6000) n.hp = Math.min(60, n.hp + 5 * dt);
         n.turnCd = Math.max(0, (n.turnCd || 0) - dt);
         if (n.turnCd <= 0) {
@@ -1277,7 +1271,6 @@ const Game = {
       if (d > 3.2) { World3D.petDogMesh.position.x += (dx / d) * 8.5 * dt; World3D.petDogMesh.position.z += (dz / d) * 8.5 * dt; World3D.petDogMesh.rotation.y = Math.atan2(dx, dz); }
     }
 
-    // Oficio de taxista para el jugador
     if (state.taxiFare && state.inVehicle?.isTaxi) {
       const d = Math.hypot(state.taxiFare.destX - p.x, state.taxiFare.destZ - p.z);
       if (d <= 9) {
@@ -1293,7 +1286,6 @@ const Game = {
       }
     }
 
-    // Misiones reales con permanencia y requisitos
     if (state.activeMission) {
       const m = state.activeMission;
       const d = Math.hypot(m.destX - p.x, m.destZ - p.z);
@@ -1399,8 +1391,8 @@ const Game = {
     let forward = 0, turn = 0;
     if (this.keys["w"] || this.keys["arrowup"]) forward += 1;
     if (this.keys["s"] || this.keys["arrowdown"]) forward -= 1;
-    if (this.keys["a"] || this.keys["arrowleft"]) turn += 1;
-    if (this.keys["d"] || this.keys["arrowright"]) turn -= 1;
+    if (this.keys["a"] || this.keys["arrowleft"]) turn -= 1;
+    if (this.keys["d"] || this.keys["arrowright"]) turn += 1;
     if (joy.active) { forward -= joy.y; turn -= joy.x; }
 
     const boostActive = serverNow() < (state.energyBoostUntil || 0);
