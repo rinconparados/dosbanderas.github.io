@@ -1,4 +1,4 @@
-/* APLICACIÓN PRINCIPAL: AUTH, MANDO DESACOPLADO DE CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
+/* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
   switchTab(m) {
@@ -550,9 +550,20 @@ const Game = {
     return nearest;
   },
 
-  getCarMotion(rotation, throttle, steering, dt, speed) {
-    const rotY = rotation + (Math.abs(throttle) > 0.06 ? steering * 1.8 * dt * Math.sign(throttle) : 0);
-    return { rotY, x: Math.cos(rotY) * speed * throttle * dt, z: -Math.sin(rotY) * speed * throttle * dt };
+  // Vector de movimiento unificado relativo a la cámara (izquierda/derecha/adelante/atrás exactos)
+  computeCameraRelativeMove(forward, right, camYaw) {
+    const fwdX = Math.sin(camYaw);
+    const fwdZ = Math.cos(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
+    const dx = fwdX * forward + rightX * right;
+    const dz = fwdZ * forward + rightZ * right;
+    const mag = Math.hypot(dx, dz);
+    if (mag < 0.05) return { mag: 0, dirX: 0, dirZ: 0, angle: 0 };
+    const clamped = Math.min(1, mag);
+    const dirX = dx / mag;
+    const dirZ = dz / mag;
+    return { mag: clamped, dirX, dirZ, angle: Math.atan2(dirX, dirZ) };
   },
 
   useWeapon() {
@@ -1669,27 +1680,41 @@ const Game = {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000 || 0.016);
     this.lastTime = now;
     const p = state.player;
+    const yaw = World3D.camYawOffset || 0;
 
     if (!state.dead && !state.busyAction) {
       const forward = (this.keys["w"] || this.keys["arrowup"] ? 1 : 0) - (this.keys["s"] || this.keys["arrowdown"] ? 1 : 0) - joy.y;
-      const strafe = (this.keys["d"] || this.keys["arrowright"] ? 1 : 0) - (this.keys["a"] || this.keys["arrowleft"] ? 1 : 0) + joy.x;
-      const mag = Math.hypot(forward, strafe);
+      const right = (this.keys["d"] || this.keys["arrowright"] ? 1 : 0) - (this.keys["a"] || this.keys["arrowleft"] ? 1 : 0) + joy.x;
+      const move = this.computeCameraRelativeMove(forward, right, yaw);
       const speedBoost = state.energyBoostUntil > serverNow() ? GAME_CONFIG.economy.energyDrink.boostSpeedMult : 1;
 
-      if (state.inVehicle) {
-        const car = state.inVehicle;
-        const motion = this.getCarMotion(car.mesh.rotation.y, forward, -strafe, dt, GAME_CONFIG.carSpeed * speedBoost);
-        const nx = car.mesh.position.x + motion.x, nz = car.mesh.position.z + motion.z;
-        if (World3D.canMoveTo(nx, nz, 1.8)) { car.mesh.position.set(nx, 0, nz); car.mesh.rotation.y = motion.rotY; p.x = nx; p.z = nz; p.rotY = motion.rotY + Math.PI / 2; }
-      } else if (mag > 0.05) {
-        const spd = (p.inTank ? GAME_CONFIG.tankSpeed : (state.sprinting && p.energy > 5 ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed)) * speedBoost;
-        if (state.sprinting && !p.inTank) p.energy = Math.max(0, p.energy - dt * 12);
-        const camYaw = World3D.camYawOffset || 0;
-        const moveAngle = Math.atan2(strafe, forward) + camYaw;
-        const nx = p.x + Math.sin(moveAngle) * spd * dt, nz = p.z + Math.cos(moveAngle) * spd * dt;
-        if (World3D.canMoveTo(nx, nz, p.inTank ? 2.1 : 0.8)) { p.x = nx; p.z = nz; p.rotY = moveAngle; }
-        if (p.inTank && World3D.myTankMesh) { World3D.myTankMesh.position.set(p.x, 0, p.z); World3D.myTankMesh.rotation.y = p.rotY - Math.PI / 2; }
-        else { World3D.playerMesh.position.set(p.x, 0, p.z); World3D.playerMesh.rotation.y = p.rotY; }
+      if (move.mag > 0) {
+        if (state.inVehicle) {
+          const car = state.inVehicle;
+          const spd = GAME_CONFIG.carSpeed * speedBoost * move.mag;
+          const nx = car.mesh.position.x + move.dirX * spd * dt;
+          const nz = car.mesh.position.z + move.dirZ * spd * dt;
+          if (World3D.canMoveTo(nx, nz, 1.8)) {
+            car.mesh.position.set(nx, 0, nz);
+            car.mesh.rotation.y = move.angle - Math.PI / 2;
+            p.x = nx; p.z = nz; p.rotY = move.angle;
+          }
+        } else {
+          const spd = (p.inTank ? GAME_CONFIG.tankSpeed : (state.sprinting && p.energy > 5 ? GAME_CONFIG.sprintSpeed : GAME_CONFIG.walkSpeed)) * speedBoost * move.mag;
+          if (state.sprinting && !p.inTank) p.energy = Math.max(0, p.energy - dt * 12);
+          const nx = p.x + move.dirX * spd * dt;
+          const nz = p.z + move.dirZ * spd * dt;
+          if (World3D.canMoveTo(nx, nz, p.inTank ? 2.1 : 0.8)) {
+            p.x = nx; p.z = nz; p.rotY = move.angle;
+          }
+          if (p.inTank && World3D.myTankMesh) {
+            World3D.myTankMesh.position.set(p.x, 0, p.z);
+            World3D.myTankMesh.rotation.y = p.rotY - Math.PI / 2;
+          } else {
+            World3D.playerMesh.position.set(p.x, 0, p.z);
+            World3D.playerMesh.rotation.y = p.rotY;
+          }
+        }
       }
     }
 
@@ -1702,7 +1727,6 @@ const Game = {
 
     const camDist = state.camMode === 1 ? 7.5 : state.camMode === 2 ? 22 : 12.5;
     const camH = state.camMode === 1 ? 3.8 : state.camMode === 2 ? 15 : 6.6;
-    const yaw = World3D.camYawOffset || 0;
     const shakeX = state.shakeTime > 0 ? (Math.random() - 0.5) * 0.6 : 0;
     const shakeY = state.shakeTime > 0 ? (Math.random() - 0.5) * 0.6 : 0;
     state.shakeTime = Math.max(0, state.shakeTime - dt);
