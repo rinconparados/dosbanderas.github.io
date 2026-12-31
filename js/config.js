@@ -22,13 +22,17 @@ const GAME_CONFIG = {
   tollCost: 3500,
   houseTaxRate: 0.04,
   armyMaxHp: 450,
-  armyRegenPerSec: 6,
+  armyRegenPerSec: 10,
+  armyRegenDelayMs: 7000,
+  cowStakeRadius: 3.0,
+  taxiFareBase: 9000,
+  taxiFarePerMeter: 140,
   hideDurationMs: 36000,
   govDonateCooldownMs: 120000,
   govDonateXP: 5,
   economy: {
-    shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
-    hardware: { parlante: 48000, baldeVacio: 4500, balde: 14000, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000 },
+    shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500, carne: 13500 },
+    hardware: { parlante: 48000, balde: 8500, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000 },
     blackMarket: {
       cuchillo: 65000,
       pistola: 195000,
@@ -44,9 +48,7 @@ const GAME_CONFIG = {
       tankBaseDamage: 14,
       tankDamagePerLevel: 2.2,
       tankRamBaseDamage: 10,
-      tankRamPerLevel: 1.8,
-      taxiFareBase: 9000,
-      taxiFarePerDist: 160
+      tankRamPerLevel: 1.8
     },
     gym: {
       cost: 12000,
@@ -99,35 +101,47 @@ const DAILY_OBJECTIVES = [
 const SHORT_MISSIONS = [
   {
     id: "delivery",
-    label: "Entrega interurbana con carga",
-    destX: 36, destZ: -60, altX: -58, altZ: -60,
-    minStartDist: 28, holdSec: 4, dailyLimit: 3,
-    reqItem: "cosecha", reqQty: 1, consumeItem: true,
-    rewardMoney: 26000, rewardXP: 45, emoji: "📦"
+    label: "Entrega pesada inter-barrio",
+    destX: 47, destZ: -69, altX: -47, altZ: -69,
+    minDistance: 65,
+    stayMs: 3500,
+    dailyLimit: 3,
+    requiresBag: { cosecha: 1 },
+    consumeBag: { cosecha: 1 },
+    rewardMoney: 34000, rewardXP: 55, emoji: "📦"
   },
   {
     id: "smuggle",
-    label: "Contrabando en balsa (carga + 8s)",
+    label: "Contrabando en balsa (carga + cruce)",
     destX: 0, destZ: 74,
-    minStartDist: 30, holdSec: 8, dailyLimit: 2,
-    reqItem: "ganzua", reqQty: 1, consumeItem: false,
-    rewardMoney: 38000, rewardXP: 60, emoji: "🛶"
+    minDistance: 45,
+    stayMs: 6500,
+    dailyLimit: 2,
+    requiresBag: { cosecha: 2 },
+    consumeBag: { cosecha: 1 },
+    rewardMoney: 48000, rewardXP: 75, emoji: "🛶"
   },
   {
     id: "escort",
-    label: "Apoyo en puente (6s en zona)",
+    label: "Asegurar puente bajo fuego",
     destX: 0, destZ: 0,
-    minStartDist: 25, holdSec: 6, dailyLimit: 3,
-    reqItem: null, reqQty: 0, consumeItem: false,
-    rewardMoney: 28000, rewardXP: 50, emoji: "🛡️"
+    minDistance: 35,
+    stayMs: 8000,
+    dailyLimit: 3,
+    requiresBag: { botiquin: 1 },
+    consumeBag: null,
+    rewardMoney: 38000, rewardXP: 65, emoji: "🛡️"
   },
   {
     id: "fire",
-    label: "Operativo hídrico (balde con agua)",
+    label: "Operativo hidráulico con balde",
     destX: 47, destZ: -14.5, altX: -47, altZ: -14.5,
-    minStartDist: 22, holdSec: 4, dailyLimit: 3,
-    reqItem: "balde", reqQty: 1, consumeItem: false,
-    rewardMoney: 31000, rewardXP: 52, emoji: "🧯"
+    minDistance: 45,
+    stayMs: 4500,
+    dailyLimit: 3,
+    requiresBag: { baldeAgua: 1 },
+    consumeBag: { baldeAgua: 1 },
+    rewardMoney: 36000, rewardXP: 60, emoji: "🧯"
   }
 ];
 
@@ -159,8 +173,8 @@ const state = {
   hostId: null,
   serverTimeOffset: 0,
   activeMission: null,
-  missionCountsDay: { dayKey: "", counts: {} },
-  taxiJob: null,
+  missionDailyCounts: { dayKey: "", counts: {} },
+  taxiFare: null,
   worldEvent: null,
   allUsers: {},
   carHitPlayerCd: 0,
@@ -173,7 +187,6 @@ const state = {
   trafficPhase: 0,
   flashlightOn: false,
   tiedCow: null,
-  placedStakes: [],
   isRaining: false,
   lastPeriodKey: "",
   hidingSpotsUsedDay: {},
@@ -226,8 +239,8 @@ const state = {
     hp: 100, hunger: 100, thirst: 100, energy: 100,
     strength: 10, level: 1, xp: 0, power: 0, money: 25000,
     bag: {
-      pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1,
-      botiquin: 0, ganzua: 1, baldeVacio: 0, balde: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
+      pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, carne: 0, hueso: 1,
+      botiquin: 0, ganzua: 1, balde: 0, baldeAgua: 0, baldeLeche: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
       parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0,
       municionPesada: 0, antorcha: 0, explosivo: 0
     },
@@ -338,12 +351,24 @@ function showToast(msg, ms = 2800) {
   }, ms);
 }
 
-/* SISTEMA DE AUDIO ESPACIAL */
+/* SISTEMA DE AUDIO ESPACIAL (disparo real, sirena, bocina sostenida y radio sincronizada) */
 const SoundFX = {
-  ctx: null, _step: 0, _lastBeat: 0, _audioEl: null, _activeSrc: null, _fallbackSynth: false,
-  _sirenAudio: null, _sirenSynthOsc: null, _sirenSynthGain: null, _sirenSynthLfo: null,
-  _hornAudio: null, _hornSynth: null, _hornGain: null, _honkPulseTimer: null,
-  _shotAudio: null, _noiseBuffer: null,
+  ctx: null,
+  _step: 0,
+  _lastBeat: 0,
+  _audioEl: null,
+  _activeSrc: null,
+  _fallbackSynth: false,
+  _sirenAudio: null,
+  _sirenSynthOsc: null,
+  _sirenSynthGain: null,
+  _sirenSynthLfo: null,
+  _hornAudio: null,
+  _hornSynth: null,
+  _hornGain: null,
+  _honkPulseTimer: null,
+  _shotAudio: null,
+  _noiseBuffer: null,
 
   ensure() {
     if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -391,7 +416,10 @@ const SoundFX = {
     const src = GAME_CONFIG.audio?.shotSrc;
     if (src) {
       try {
-        if (!this._shotAudio) { this._shotAudio = new Audio(src); this._shotAudio.preload = "auto"; }
+        if (!this._shotAudio) {
+          this._shotAudio = new Audio(src);
+          this._shotAudio.preload = "auto";
+        }
         const clone = this._shotAudio.cloneNode();
         clone.volume = Math.min(1, Math.max(0.05, vol));
         clone.playbackRate = 0.96 + Math.random() * 0.08;
@@ -439,17 +467,27 @@ const SoundFX = {
 
   setHornHold(active, vol = 1) {
     if (!active) {
-      if (this._hornAudio) { try { this._hornAudio.pause(); this._hornAudio.currentTime = 0; } catch (_) {} }
-      if (this._hornGain && this.ctx) { try { this._hornGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.02); } catch (_) {} }
+      if (this._hornAudio) {
+        try { this._hornAudio.pause(); this._hornAudio.currentTime = 0; } catch (_) {}
+      }
+      if (this._hornGain && this.ctx) {
+        try { this._hornGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.02); } catch (_) {}
+      }
       return;
     }
     const v = Math.min(1, Math.max(0.05, vol));
     const src = GAME_CONFIG.audio?.hornSrc;
     if (src) {
       try {
-        if (!this._hornAudio) { this._hornAudio = new Audio(src); this._hornAudio.loop = true; this._hornAudio.preload = "auto"; }
+        if (!this._hornAudio) {
+          this._hornAudio = new Audio(src);
+          this._hornAudio.loop = true;
+          this._hornAudio.preload = "auto";
+        }
         this._hornAudio.volume = v;
-        if (this._hornAudio.paused) this._hornAudio.play().catch(() => this._synthHornStart(v));
+        if (this._hornAudio.paused) {
+          this._hornAudio.play().catch(() => this._synthHornStart(v));
+        }
         return;
       } catch (_) {}
     }
@@ -461,15 +499,25 @@ const SoundFX = {
       this.ensure();
       const now = this.ctx.currentTime;
       if (!this._hornSynth) {
-        const osc1 = this.ctx.createOscillator(), osc2 = this.ctx.createOscillator();
-        const filter = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
-        osc1.type = "sawtooth"; osc2.type = "square";
-        osc1.frequency.value = 392; osc2.frequency.value = 493.88;
-        filter.type = "lowpass"; filter.frequency.value = 1450;
+        const osc1 = this.ctx.createOscillator();
+        const osc2 = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+        osc1.type = "sawtooth";
+        osc2.type = "square";
+        osc1.frequency.value = 392;
+        osc2.frequency.value = 493.88;
+        filter.type = "lowpass";
+        filter.frequency.value = 1450;
         gain.gain.value = 0.0001;
-        osc1.connect(filter); osc2.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
-        osc1.start(now); osc2.start(now);
-        this._hornSynth = [osc1, osc2]; this._hornGain = gain;
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc1.start(now);
+        osc2.start(now);
+        this._hornSynth = [osc1, osc2];
+        this._hornGain = gain;
       }
       this._hornGain.gain.setTargetAtTime(0.14 * vol, now, 0.02);
     } catch (_) {}
@@ -484,16 +532,24 @@ const SoundFX = {
   tickSiren(vol = 0) {
     if (vol <= 0.03) {
       if (this._sirenAudio && !this._sirenAudio.paused) this._sirenAudio.volume = 0;
-      if (this._sirenSynthGain && this.ctx) { try { this._sirenSynthGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08); } catch (_) {} }
+      if (this._sirenSynthGain && this.ctx) {
+        try { this._sirenSynthGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08); } catch (_) {}
+      }
       return;
     }
     const v = Math.min(1, Math.max(0.04, vol));
     const src = GAME_CONFIG.audio?.sirenSrc;
     if (src) {
       try {
-        if (!this._sirenAudio) { this._sirenAudio = new Audio(src); this._sirenAudio.loop = true; this._sirenAudio.preload = "auto"; }
+        if (!this._sirenAudio) {
+          this._sirenAudio = new Audio(src);
+          this._sirenAudio.loop = true;
+          this._sirenAudio.preload = "auto";
+        }
         this._sirenAudio.volume = v * 0.7;
-        if (this._sirenAudio.paused) this._sirenAudio.play().catch(() => this._synthSirenTick(v));
+        if (this._sirenAudio.paused) {
+          this._sirenAudio.play().catch(() => this._synthSirenTick(v));
+        }
         return;
       } catch (_) {}
     }
@@ -505,13 +561,25 @@ const SoundFX = {
       this.ensure();
       const now = this.ctx.currentTime;
       if (!this._sirenSynthOsc) {
-        const osc = this.ctx.createOscillator(), lfo = this.ctx.createOscillator();
-        const lfoGain = this.ctx.createGain(), gain = this.ctx.createGain();
-        osc.type = "sine"; osc.frequency.value = 720; lfo.type = "sine"; lfo.frequency.value = 0.45;
-        lfoGain.gain.value = 240; gain.gain.value = 0.0001;
-        lfo.connect(lfoGain); lfoGain.connect(osc.frequency); osc.connect(gain); gain.connect(this.ctx.destination);
-        osc.start(now); lfo.start(now);
-        this._sirenSynthOsc = osc; this._sirenSynthLfo = lfo; this._sirenSynthGain = gain;
+        const osc = this.ctx.createOscillator();
+        const lfo = this.ctx.createOscillator();
+        const lfoGain = this.ctx.createGain();
+        const gain = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 720;
+        lfo.type = "sine";
+        lfo.frequency.value = 0.45;
+        lfoGain.gain.value = 240;
+        gain.gain.value = 0.0001;
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        lfo.start(now);
+        this._sirenSynthOsc = osc;
+        this._sirenSynthLfo = lfo;
+        this._sirenSynthGain = gain;
       }
       this._sirenSynthGain.gain.setTargetAtTime(0.065 * vol, now, 0.08);
     } catch (_) {}
@@ -519,54 +587,106 @@ const SoundFX = {
 
   playRadioStation(stationIdx, jump = false, syncStartSec = null) {
     const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
-    if (!st.src) { this.stopRadioAudio(); this._fallbackSynth = true; return; }
-    if (!this._audioEl) {
-      this._audioEl = new Audio(); this._audioEl.loop = true; this._audioEl.preload = "metadata";
-      this._audioEl.addEventListener("error", () => { this._fallbackSynth = true; });
+    if (!st.src) {
+      this.stopRadioAudio();
+      this._fallbackSynth = true;
+      return;
     }
+    if (!this._audioEl) {
+      this._audioEl = new Audio();
+      this._audioEl.loop = true;
+      this._audioEl.preload = "metadata";
+      this._audioEl.addEventListener("error", () => {
+        this._fallbackSynth = true;
+      });
+    }
+
     const isLaura = st.src.toLowerCase() === "laura.mp3" || st.id === 2;
     const tapMap = state.radioJumpIndex || (state.radioJumpIndex = {});
     const isSameStation = this._activeSrc === st.src;
-    let mode = isLaura ? 1 : (jump ? (!isSameStation ? 1 : ((tapMap[st.id] || 0) % 3) + 1) : 1);
-    tapMap[st.id] = mode;
+
+    let mode = 1;
+    if (isLaura) {
+      tapMap[st.id] = 1;
+      mode = 1;
+    } else if (jump) {
+      if (!isSameStation) tapMap[st.id] = 1;
+      else tapMap[st.id] = ((tapMap[st.id] || 0) % 3) + 1;
+      mode = tapMap[st.id];
+    } else {
+      mode = 1;
+      tapMap[st.id] = 1;
+    }
 
     const applySeekAndPlay = () => {
       try {
         if (typeof syncStartSec === "number") {
           const dur = this._audioEl.duration;
-          this._audioEl.currentTime = (Number.isFinite(dur) && dur > 10) ? syncStartSec % Math.max(1, dur - 5) : syncStartSec;
+          this._audioEl.currentTime = (Number.isFinite(dur) && dur > 10)
+            ? syncStartSec % Math.max(1, dur - 5)
+            : syncStartSec;
           state.radioSyncStart = this._audioEl.currentTime;
         } else if (!isLaura && mode === 2 && Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 10) {
-          const randT = this._audioEl.duration * (0.15 + Math.random() * 0.65);
+          const minT = this._audioEl.duration * 0.15;
+          const maxT = this._audioEl.duration * 0.80;
+          const randT = minT + Math.random() * (maxT - minT);
           this._audioEl.currentTime = randT;
           state.radioSyncStart = Math.round(randT);
         } else {
-          this._audioEl.currentTime = 0; state.radioSyncStart = 0;
+          this._audioEl.currentTime = 0;
+          state.radioSyncStart = 0;
         }
       } catch (_) {}
-      this._audioEl.play().then(() => { this._fallbackSynth = false; }).catch(() => { this._fallbackSynth = true; });
+
+      this._audioEl.play().then(() => {
+        this._fallbackSynth = false;
+      }).catch(() => {
+        this._fallbackSynth = true;
+      });
     };
 
     if (!isSameStation) {
-      this._activeSrc = st.src; this._audioEl.src = st.src; this._audioEl.load();
+      this._activeSrc = st.src;
+      this._audioEl.src = st.src;
+      this._audioEl.load();
       this._audioEl.addEventListener("loadedmetadata", applySeekAndPlay, { once: true });
-    } else applySeekAndPlay();
+    } else {
+      applySeekAndPlay();
+    }
   },
 
-  stopRadioAudio() { if (this._audioEl) { try { this._audioEl.pause(); } catch (_) {} } this._fallbackSynth = false; },
+  stopRadioAudio() {
+    if (this._audioEl) {
+      try { this._audioEl.pause(); } catch (_) {}
+    }
+    this._fallbackSynth = false;
+  },
 
   tickRadio(stationIdx, vol = 1, syncStartSec = null) {
-    if (vol <= 0.03) { if (this._audioEl && !this._audioEl.paused) this._audioEl.volume = 0; return; }
+    if (vol <= 0.03) {
+      if (this._audioEl && !this._audioEl.paused) this._audioEl.volume = 0;
+      return;
+    }
     const st = RADIO_STATIONS[stationIdx % RADIO_STATIONS.length] || RADIO_STATIONS[0];
-    if (st.src && (!this._audioEl || this._activeSrc !== st.src)) this.playRadioStation(stationIdx, false, syncStartSec);
+    if (st.src && (!this._audioEl || this._activeSrc !== st.src)) {
+      this.playRadioStation(stationIdx, false, syncStartSec);
+    }
     if (st.src && this._audioEl && !this._fallbackSynth) {
+      if (this._activeSrc !== st.src) {
+        this.playRadioStation(stationIdx, false, syncStartSec);
+      }
       this._audioEl.volume = Math.min(1, Math.max(0.05, vol * 0.85));
-      if (this._audioEl.paused) this._audioEl.play().catch(() => { this._fallbackSynth = true; });
+      if (this._audioEl.paused) {
+        this._audioEl.play().catch(() => { this._fallbackSynth = true; });
+      }
       return;
     }
     const now = performance.now();
-    if (now - this._lastBeat < (60000 / st.bpm) / 2) return;
+    const beatMs = (60000 / st.bpm) / 2;
+    if (now - this._lastBeat < beatMs) return;
     this._lastBeat = now;
-    this.play(st.base[this._step++ % st.base.length], 0.12, st.wave, vol * 0.45);
+    const freq = st.base[this._step % st.base.length];
+    this._step++;
+    this.play(freq, 0.12, st.wave, vol * 0.45);
   }
 };
