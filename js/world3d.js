@@ -5,9 +5,9 @@ window.World3D = {
   colliders: [], places: [], mapBuildings: [], traffic: [], policeCars: [], npcs: [], policeBots: [],
   armyBots: [], workerBots: [], trafficLights: [],
   trafficMats: { red: null, green: null },
-  hidingSpots: [],
+  hidingSpots: [], stakeMeshes: [],
   rainSystem: null,
-  streetDogs: [], petDogMesh: null, petDogAttackCd: 0, otherDogMeshes: {}, otherTankMeshes: {},
+  streetDogs: [], petDogMesh: null, petDogAttackCd: 0, otherDogMeshes: {}, otherTankMeshes: {}, otherCarMeshes: {},
   streetLights: [], windowLights: [],
   cows: [], bulls: [], forestAnimals: [], tracers: [],
   houseMeshes: {}, playerMesh: null, otherMeshes: {}, otherTargets: {},
@@ -20,6 +20,7 @@ window.World3D = {
     this.colliders = [];
     this.places = [];
     this.mapBuildings = [];
+    this.stakeMeshes = [];
     const container = document.getElementById("game-container");
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87ceeb);
@@ -137,7 +138,7 @@ window.World3D = {
       const booth = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.8, 2.2), new THREE.MeshLambertMaterial({ color: 0x0284c7 }));
       booth.position.set(x + (x < 0 ? -4 : 4), 1.4, z);
       this.scene.add(booth);
-      this.places.push({ id, label: "Vitrina / Pesca ($1.500)", emoji: "🎣", type: "fishing", x, z, radius: 6.5 });
+      this.places.push({ id, label: "Río / Pesca / Agua", emoji: "🎣", type: "fishing", x, z, radius: 7.5 });
     });
 
     [[-168, 118, "cultivo_p", "Cultivos Pueblo"], [168, 118, "cultivo_o", "Cultivos Orden"]].forEach(([x, z, id, label]) => {
@@ -301,6 +302,23 @@ window.World3D = {
       this.hidingSpots.push(spot);
       this.places.push({ id: c.id, label: "Esconderse (nadie te ve)", emoji: "⚫", type: "hide_spot", spotRef: spot, x: c.x, z: c.z, radius: 4.5 });
     });
+  },
+
+  placeStakeMarker(x, z) {
+    const g = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.35, 6), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+    post.position.y = 0.67;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(GAME_CONFIG.cowStakeRadius - 0.12, GAME_CONFIG.cowStakeRadius, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.07;
+    g.add(post, ring);
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.stakeMeshes.push(g);
+    return g;
   },
 
   buildRainSystem() {
@@ -535,13 +553,20 @@ window.World3D = {
       this.places.push({ id: d.id, label: "Domar Perro (Hueso)", emoji: "🐶", type: "dog", dogRef: dogObj, x: d.x, z: d.z, radius: 4.5 });
     });
 
-    [[-168, 96], [-174, 96], [168, 96], [174, 96]].forEach(([x, z], i) => {
+    [
+      [-168, 96], [-174, 96], [-162, 92], [-178, 86],
+      [168, 96], [174, 96], [162, 92], [178, 86]
+    ].forEach(([x, z], i) => {
       const mesh = this.createAnimalMesh("cow", 0xf8fafc);
       mesh.position.set(x, 0, z);
       this.scene.add(mesh);
-      const cowObj = { id: `cow_${i}`, mesh, homeX: x, homeZ: z, dir: 1, tied: false, busy: false, hp: 75, dead: false, respawnAt: 0 };
+      const cowObj = {
+        id: `cow_${i}`, mesh, homeX: x, homeZ: z, dir: 1,
+        staked: false, stakeX: x, stakeZ: z, stakeMesh: null,
+        busy: false, hp: 75, dead: false, respawnAt: 0
+      };
       this.cows.push(cowObj);
-      this.places.push({ id: `cow_${i}`, label: "Vaca (Ordeñar / Cuerda)", emoji: "🐄", type: "cow", cowRef: cowObj, x, z, radius: 5.2 });
+      this.places.push({ id: `cow_${i}`, label: "Vaca (Ordeñar / Estaca)", emoji: "🐄", type: "cow", cowRef: cowObj, x, z, radius: 5.2 });
     });
 
     [[-168, -86], [-168, -20], [168, -86], [168, 20]].forEach(([x, z], i) => {
@@ -660,10 +685,47 @@ window.World3D = {
   restoreGaragedCar() {
     if (!state.player.garagedCar) return;
     const gc = state.player.garagedCar;
-    const mesh = this.createCarMesh(gc.color || 0xef4444, !!gc.neon);
-    mesh.position.set(gc.x, 0, gc.z); mesh.rotation.y = gc.rotY || 0;
-    this.scene.add(mesh);
-    this.traffic.push({ id: "garage_" + state.player.user, mesh, axis: "x", dir: 1, speed: 0, parked: true, color: gc.color || 0xef4444, saved: true });
+    const garageId = "garage_" + cleanUser(state.player.user);
+    let mesh = this.traffic.find(t => t.id === garageId)?.mesh;
+    if (!mesh) {
+      mesh = this.createCarMesh(gc.color || 0xef4444, !!gc.neon);
+      this.scene.add(mesh);
+    }
+    mesh.position.set(gc.x, 0, gc.z);
+    mesh.rotation.y = gc.rotY || 0;
+    const existing = this.traffic.find(t => t.id === garageId);
+    if (existing) {
+      existing.mesh = mesh;
+      existing.parked = true;
+      existing.saved = true;
+      existing.isMine = true;
+      existing.color = gc.color || 0xef4444;
+      existing.neon = !!gc.neon;
+    } else {
+      this.traffic.push({
+        id: garageId, mesh, axis: "x", dir: 1, speed: 0, parked: true,
+        color: gc.color || 0xef4444, neon: !!gc.neon, saved: true, isMine: true
+      });
+    }
+  },
+
+  restoreStolenCar() {
+    const saved = state.player.stolenCar;
+    if (!saved || !/^car_\d+$/.test(saved.id || "") ||
+        !Number.isFinite(Number(saved.x)) || !Number.isFinite(Number(saved.z))) return;
+    let car = this.traffic.find(item => item.id === saved.id);
+    if (!car) {
+      const mesh = this.createCarMesh(saved.color || 0xef4444, !!saved.neon);
+      this.scene.add(mesh);
+      car = { id: saved.id, mesh, axis: "x", dir: 1, speed: 0, parked: true, color: saved.color || 0xef4444 };
+      this.traffic.push(car);
+    }
+    car.mesh.position.set(Number(saved.x), 0, Number(saved.z));
+    car.mesh.rotation.y = Number.isFinite(Number(saved.rotY)) ? Number(saved.rotY) : 0;
+    car.parked = true;
+    car.driver = null;
+    car.stolen = true;
+    car.saved = false;
   },
 
   spawnEventCrate(x, z) {
@@ -981,18 +1043,18 @@ window.World3D = {
 
   buildTraffic() {
     const specs = [
-      { id: "car_0", axis: "x", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false },
-      { id: "car_1", axis: "x", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_2", axis: "x", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false },
-      { id: "car_3", axis: "x", x: 85,   dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false },
-      { id: "car_4", axis: "x", x: 140,  dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false },
-      { id: "car_5", axis: "x", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true },
-      { id: "car_6", axis: "x", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false },
-      { id: "car_7", axis: "x", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false },
-      { id: "car_8",  axis: "z", x: -66.2, dir: 1,  z: -115, color: 0xf97316, isTaxi: false },
-      { id: "car_9",  axis: "z", x: -69.8, dir: -1, z: 115,  color: 0x06b6d4, isTaxi: true },
-      { id: "car_10", axis: "z", x: 66.2,  dir: 1,  z: -115, color: 0x8b5cf6, isTaxi: false },
-      { id: "car_11", axis: "z", x: 69.8,  dir: -1, z: 115,  color: 0xec4899, isTaxi: true }
+      { id: "car_0", axis: "x", x: -140, dir: 1, z: 3.8, color: 0xef4444, isTaxi: false, city: "pueblo" },
+      { id: "car_1", axis: "x", x: -65,  dir: 1, z: 3.8, color: 0xfacc15, isTaxi: true,  city: "pueblo" },
+      { id: "car_2", axis: "x", x: 10,   dir: 1, z: 3.8, color: 0xa855f7, isTaxi: false, city: "orden" },
+      { id: "car_3", axis: "x", x: 85,   dir: 1, z: 3.8, color: 0xe11d48, isTaxi: false, city: "orden" },
+      { id: "car_4", axis: "x", x: 140,  dir: -1, z: -3.8, color: 0x3b82f6, isTaxi: false, city: "orden" },
+      { id: "car_5", axis: "x", x: 65,   dir: -1, z: -3.8, color: 0xfacc15, isTaxi: true,  city: "orden" },
+      { id: "car_6", axis: "x", x: -10,  dir: -1, z: -3.8, color: 0x10b981, isTaxi: false, city: "pueblo" },
+      { id: "car_7", axis: "x", x: -85,  dir: -1, z: -3.8, color: 0x0ea5e9, isTaxi: false, city: "pueblo" },
+      { id: "car_8",  axis: "z", x: -66.2, dir: 1,  z: -115, color: 0xf97316, isTaxi: false, city: "pueblo" },
+      { id: "car_9",  axis: "z", x: -69.8, dir: -1, z: 115,  color: 0x06b6d4, isTaxi: true,  city: "pueblo" },
+      { id: "car_10", axis: "z", x: 66.2,  dir: 1,  z: -115, color: 0x8b5cf6, isTaxi: false, city: "orden" },
+      { id: "car_11", axis: "z", x: 69.8,  dir: -1, z: 115,  color: 0xec4899, isTaxi: true,  city: "orden" }
     ];
     specs.forEach(c => {
       const mesh = this.createCarMesh(c.color, false, false, c.isTaxi);
@@ -1001,8 +1063,8 @@ window.World3D = {
       this.scene.add(mesh);
       this.traffic.push({
         id: c.id, mesh, axis: c.axis, dir: c.dir, laneX: c.x, laneZ: c.z, speed: c.isTaxi ? 11 : 12,
-        parked: false, color: c.color, driver: null,
-        isTaxi: c.isTaxi, taxiStopTimer: 0, passengerBot: null
+        parked: false, color: c.color, driver: null, city: c.city,
+        isTaxi: c.isTaxi, taxiStopTimer: 0, passengerBot: null, turnCd: 1.5
       });
     });
   },
@@ -1026,11 +1088,21 @@ window.World3D = {
   },
 
   buildNPCs() {
-    [-110, -68, -26, 26, 68, 110].forEach((ix, i) => {
-      const m = this.createHumanoid(i < 3 ? 0xf59e0b : 0x38bdf8, i % 2 === 1, null);
-      m.position.set(ix - 6, 0, -9);
+    const spots = [
+      [-110, -9, "pueblo"], [-68, -9, "pueblo"], [-26, -9, "pueblo"],
+      [-89, -46, "pueblo"], [-47, 46, "pueblo"], [-110, 92, "pueblo"],
+      [26, -9, "orden"], [68, -9, "orden"], [110, -9, "orden"],
+      [89, -46, "orden"], [47, 46, "orden"], [110, 92, "orden"]
+    ];
+    spots.forEach(([ix, iz, faction], i) => {
+      const m = this.createHumanoid(faction === "pueblo" ? 0xf59e0b : 0x38bdf8, i % 2 === 1, null);
+      m.position.set(ix - 6, 0, iz);
       this.scene.add(m);
-      this.npcs.push({ id: `npc_${i}`, mesh: m, dir: 1, baseX: ix - 6, baseZ: -9, hp: 60, dead: false, respawnAt: 0, hitCd: 0, inTaxi: false });
+      this.npcs.push({
+        id: `npc_${i}`, faction, mesh: m, dir: 1, axis: i % 2 === 0 ? "x" : "z",
+        baseX: ix - 6, baseZ: iz, hp: 60, maxHp: 60, dead: false, respawnAt: 0,
+        hitCd: 0, inTaxi: false, fightTarget: null, fightUntil: 0, lastHitAt: 0, turnCd: 2.0
+      });
     });
   },
 
@@ -1059,7 +1131,7 @@ window.World3D = {
       m.rotation.y = a.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
       this.scene.add(m);
       this.armyBots.push({
-        id: a.id, hp: armyHp, dead: false, respawnAt: 0,
+        id: a.id, hp: armyHp, maxHp: armyHp, lastCombatAt: 0, dead: false, respawnAt: 0,
         mesh: m, homeX: a.x, homeZ: a.z, faction: a.faction, homeCity: a.homeCity,
         minX: a.minX, maxX: a.maxX, label: a.label, dir: a.dir, hitCd: 0
       });
@@ -1093,6 +1165,11 @@ window.World3D = {
         this.scene.remove(this.otherTankMeshes[id]);
         delete this.otherTankMeshes[id];
       }
+      if (this.otherCarMeshes[id] && (!data[id] ||
+          (!String(data[id].carId || "").startsWith("garage_") && !data[id].carParked))) {
+        this.scene.remove(this.otherCarMeshes[id]);
+        delete this.otherCarMeshes[id];
+      }
     });
     Object.entries(data).forEach(([id, p]) => {
       if (!this.otherMeshes[id]) {
@@ -1111,6 +1188,13 @@ window.World3D = {
         tm.position.set(p.x, 0, p.z);
         this.scene.add(tm);
         this.otherTankMeshes[id] = tm;
+      }
+      if ((String(p.carId || "").startsWith("garage_") || p.carParked) && !this.otherCarMeshes[id]) {
+        const car = this.createCarMesh(p.carColor || 0xef4444, !!p.carNeon, false, false);
+        car.position.set(p.carParked ? p.garageX : p.x, 0, p.carParked ? p.garageZ : p.z);
+        car.rotation.y = p.carParked ? p.garageRotY || 0 : (p.rotY || 0) - Math.PI / 2;
+        this.scene.add(car);
+        this.otherCarMeshes[id] = car;
       }
       this.otherTargets[id] = p;
     });
@@ -1144,6 +1228,17 @@ window.World3D = {
         dm.position.x += ((p.x + 1.6) - dm.position.x) * Math.min(1, dt * 6);
         dm.position.z += ((p.z + 1.6) - dm.position.z) * Math.min(1, dt * 6);
         dm.rotation.y = p.rotY || 0;
+      }
+
+      const car = this.otherCarMeshes[id];
+      if (car) {
+        const driving = String(p.carId || "").startsWith("garage_");
+        car.visible = driving || !!p.carParked;
+        const targetX = driving ? p.x : p.garageX;
+        const targetZ = driving ? p.z : p.garageZ;
+        car.position.x += (targetX - car.position.x) * factor;
+        car.position.z += (targetZ - car.position.z) * factor;
+        car.rotation.y = driving ? (p.rotY || 0) - Math.PI / 2 : (p.garageRotY || 0);
       }
     });
   },
