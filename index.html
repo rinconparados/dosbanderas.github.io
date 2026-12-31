@@ -7,7 +7,9 @@
   <meta name="description" content="Explora Dos Banderas, un mundo abierto 3D multijugador. Elige tu bando, trabaja, explora y disputa el puente." />
   <link rel="icon" href="data:," />
   <title>Dos Banderas — Mundo Abierto 3Dv2</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/auth.css" />
+  <link rel="stylesheet" href="css/hud.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -101,6 +103,15 @@
           <div class="bar-row"><span>🍔</span><div class="bar"><div id="bar-hunger" class="fill hunger"></div></div></div>
           <div class="bar-row"><span>💧</span><div class="bar"><div id="bar-thirst" class="fill thirst"></div></div></div>
           <div class="bar-row"><span>⚡</span><div class="bar"><div id="bar-energy" class="fill energy"></div></div></div>
+          <div class="bar-row"><span>😴</span><div class="bar"><div id="bar-sleep" class="fill sleep"></div></div></div>
+        </div>
+
+        <div id="target-hud" class="hud-panel target-panel hidden">
+          <div class="target-row">
+            <span id="target-name">🎯 Objetivo</span>
+            <span id="target-hp-text">0/0</span>
+          </div>
+          <div class="bar"><div id="target-hp-fill" class="fill hp"></div></div>
         </div>
       </div>
 
@@ -178,8 +189,11 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/audio.js"></script>
   <script src="js/net.js"></script>
   <script src="js/world3d.js"></script>
+  <script src="js/systems/war.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
