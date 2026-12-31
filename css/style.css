@@ -195,6 +195,201 @@ select {
   font-size: 13px;
 }
 
+.screen {
+  padding: clamp(18px, 4vw, 56px);
+  background:
+    radial-gradient(ellipse at 16% 18%, rgba(245, 158, 11, 0.19), transparent 36%),
+    radial-gradient(ellipse at 88% 82%, rgba(37, 99, 235, 0.28), transparent 42%),
+    linear-gradient(145deg, #07111f, #101c2d 58%, #07111f);
+}
+
+.auth-layout {
+  width: min(1120px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(340px, 0.82fr);
+  align-items: center;
+  gap: clamp(28px, 6vw, 80px);
+  margin: auto;
+}
+
+.auth-intro {
+  padding: clamp(8px, 2vw, 24px);
+}
+
+.auth-intro .brand-badge {
+  padding: 7px 12px;
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.auth-intro h1 {
+  margin-top: 20px;
+  font-size: clamp(54px, 8.4vw, 94px);
+  line-height: 0.88;
+  letter-spacing: -0.075em;
+  font-weight: 950;
+  text-shadow: 0 12px 50px rgba(0, 0, 0, 0.38);
+}
+
+.auth-intro h1 span {
+  color: #facc15;
+}
+
+.auth-lede {
+  margin: 22px 0 26px;
+  color: #cbd5e1;
+  font-size: clamp(16px, 2vw, 20px);
+}
+
+.faction-preview {
+  display: grid;
+  gap: 10px;
+  max-width: 470px;
+}
+
+.faction-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(8px);
+}
+
+.faction-preview-card > span {
+  font-size: 26px;
+}
+
+.faction-preview-card strong,
+.faction-preview-card small {
+  display: block;
+}
+
+.faction-preview-card small {
+  margin-top: 3px;
+  color: #94a3b8;
+}
+
+.faction-preview-card.pueblo {
+  border-left: 3px solid #facc15;
+}
+
+.faction-preview-card.orden {
+  border-left: 3px solid #3b82f6;
+}
+
+.world-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+  margin-top: 24px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 460px;
+  justify-self: end;
+  padding: clamp(20px, 3vw, 30px);
+  background: rgba(10, 18, 32, 0.88);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.025);
+  backdrop-filter: blur(18px);
+}
+
+.auth-card-heading {
+  margin-bottom: 19px;
+}
+
+.auth-card-heading .eyebrow {
+  color: #facc15;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.13em;
+}
+
+.auth-card-heading h2 {
+  margin-top: 7px;
+  font-size: 26px;
+  letter-spacing: -0.035em;
+}
+
+.auth-card-heading .subtitle {
+  margin: 5px 0 0;
+}
+
+.auth-tabs button {
+  transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.auth-tabs button:hover {
+  color: #fff;
+}
+
+.auth-tabs button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.field input {
+  min-height: 46px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.field input:focus-visible {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
+.btn-primary {
+  min-height: 48px;
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.btn-primary:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.quick-guide {
+  margin-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 13px;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.quick-guide summary {
+  width: fit-content;
+  color: #bae6fd;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.guide-content {
+  display: grid;
+  gap: 8px;
+  padding: 12px 2px 2px;
+  line-height: 1.5;
+}
+
+.guide-content p {
+  color: #aab8cc;
+}
+
+.guide-content strong {
+  color: #f8fafc;
+}
+
 /* =========================
    ESCENA 3D Y ETIQUETAS
    ========================= */
@@ -424,9 +619,9 @@ select {
 .minimap-box {
   position: relative;
   pointer-events: auto;
-  width: 104px;
-  height: 104px;
-  border-radius: 16px;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
   overflow: hidden;
   border: 2px solid rgba(255, 255, 255, 0.28);
   background: #0f172a;
@@ -440,9 +635,20 @@ select {
   display: block;
 }
 
+.gps-map-canvas {
+  flex: 0 0 auto;
+  width: min(100%, 300px);
+  height: auto;
+  aspect-ratio: 1;
+  align-self: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 18px;
+  background: #203b32;
+}
+
 .minimap-label {
   position: absolute;
-  bottom: 3px;
+  bottom: 7px;
   left: 50%;
   transform: translateX(-50%);
   font-size: 9px;
@@ -549,6 +755,7 @@ select {
   height: 126px;
   z-index: 15;
   touch-action: none;
+  user-select: none;
 }
 
 #joystick-base {
@@ -598,6 +805,7 @@ select {
   font-size: 13px;
   cursor: pointer;
   touch-action: none;
+  user-select: none;
 }
 
 .touch-btn.primary {
@@ -873,6 +1081,110 @@ select {
 @media (max-width: 480px) {
   .hud-left-stack { max-width: 195px; }
   .bars-panel { width: 150px; }
-  .minimap-box { width: 88px; height: 88px; }
+  .minimap-box { width: 104px; height: 104px; }
   .touch-btn { padding: 10px 12px; font-size: 12px; }
 }
+
+@media (max-width: 760px) {
+  .screen {
+    align-items: flex-start;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+  }
+
+  .auth-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    max-width: 520px;
+  }
+
+  .auth-intro {
+    padding: 4px 2px 0;
+  }
+
+  .auth-intro h1 {
+    margin-top: 12px;
+    font-size: clamp(42px, 13vw, 64px);
+  }
+
+  .auth-lede {
+    margin: 12px 0;
+    font-size: 15px;
+  }
+
+  .faction-preview {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .faction-preview-card {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .faction-preview-card > span {
+    font-size: 20px;
+  }
+
+  .faction-preview-card strong {
+    font-size: 12px;
+  }
+
+  .faction-preview-card small {
+    font-size: 10px;
+  }
+
+  .world-highlights {
+    margin-top: 12px;
+    gap: 6px 12px;
+    font-size: 10px;
+  }
+
+  .auth-card {
+    justify-self: stretch;
+    max-width: none;
+    padding: 20px;
+  }
+}
+
+@media (max-height: 720px) and (min-width: 761px) {
+  .auth-layout {
+    gap: 28px;
+  }
+
+  .auth-card {
+    padding: 18px 22px;
+  }
+
+  .auth-card-heading {
+    margin-bottom: 12px;
+  }
+
+  .auth-card-heading h2 {
+    font-size: 22px;
+  }
+
+  .field {
+    margin-bottom: 8px;
+  }
+
+  .quick-guide {
+    margin-top: 10px;
+    padding-top: 9px;
+  }
+}
+
+.gps-guide-pill {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde047;
+}
+.world-label.dmg-float {
+  font-weight: 800;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+.world-label.dmg-float.dmg { color: #f87171; }
+.world-label.dmg-float.heal { color: #4ade80; }
