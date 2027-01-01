@@ -29,13 +29,14 @@ const GAME_CONFIG = {
   cowAnchorRadius: 3.0,
   economy: {
     shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
-    hardware: { parlante: 48000, balde: 4500, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000 },
+    hardware: { parlante: 48000, balde: 4500, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000, kitReparacion: 28000, chaleco: 75000 },
     blackMarket: {
       cuchillo: 65000,
       pistola: 195000,
       municionPesada: 85000,
       antorcha: 140000,
-      explosivo: 260000
+      explosivo: 260000,
+      chaleco: 75000
     },
     vehicles: {
       carPrice: 145000,
@@ -191,13 +192,13 @@ const state = {
   player: {
     user: "", name: "Jugador", gender: "hombre", faction: "pueblo",
     verified: false, isPolice: false,
-    hp: 100, hunger: 100, thirst: 100, energy: 100, sleep: 100,
+    hp: 100, armor: 0, hunger: 100, thirst: 100, energy: 100, sleep: 100,
     strength: 10, level: 1, xp: 0, power: 0, money: 25000,
     bag: {
-      pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1,
-      botiquin: 0, ganzua: 1, balde: 0, baldeAgua: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0,
+      pan: 2, agua: 2, leche: 0, hueso: 1,
+      botiquin: 0, balde: 0, baldeAgua: 0, cuerda: 0, linterna: 0,
       parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0,
-      municionPesada: 0, antorcha: 0, explosivo: 0
+      municionPesada: 0, antorcha: 0, explosivo: 0, chaleco: 0, kitReparacion: 0
     },
     vault: { money: 0, items: {} },
     hasDog: false,
