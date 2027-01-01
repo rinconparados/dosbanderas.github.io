@@ -1,5 +1,4 @@
-/* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
-alert("Dos Banderas - app.js v3")
+/* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA 24H, NPCs DEFENSORES, TAXIS REALES, TELÉFONO, BOLSA Y GPS */
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
   switchTab(m) {
@@ -107,17 +106,29 @@ const AuthUI = {
 };
 
 const normFaction = f => f === "orden" ? "orden" : "pueblo";
+const isRemoteHidden = (op, now = serverNow()) => {
+  if (!op || !op.hid) return false;
+  if (op.hid === 1 || op.hid === true) return true;
+  return Number(op.hid) > now;
+};
 
 const BridgeWarEngine = {
   update(dt) {
     if (!state.started || !state.isHost || !window.World3D) return;
     const now = serverNow();
     const clock = getGameClock();
+    const cycleHours = GAME_CONFIG.warCycleGameHours || 24;
     const armyCap = GAME_CONFIG.armyMaxHp || 450;
+
+    if (!state.war.nextWarGameHours) {
+      state.war.nextWarGameHours = clock.totalGameHours + cycleHours;
+    }
 
     if (!state.war.active) {
       const currentDay = Math.max(1, clock.dayIndex);
-      if (currentDay > (state.war.lastTriggeredDay || 0) && clock.dayTime < 0.08) {
+      const dueByCycle = clock.totalGameHours >= state.war.nextWarGameHours;
+      const dueByDay = currentDay > (state.war.lastTriggeredDay || 0) && clock.dayTime < 0.08;
+      if (dueByCycle || dueByDay) {
         this.startWar("pueblo", "orden", clock.totalGameHours, currentDay);
       }
     } else {
@@ -218,9 +229,9 @@ const BridgeWarEngine = {
     state.wantedCity = null;
     NetSync.publishPost({
       author: "Sistema", faction: "libre", type: "alert", scope: "global",
-      text: `⚔️ ¡GUERRA EN EL PUENTE! ${atk.toUpperCase()} vs ${def.toUpperCase()} (sin policía durante la guerra)`
+      text: `⚔️ ¡GUERRA EN EL PUENTE! ${atk.toUpperCase()} vs ${def.toUpperCase()} · ¡NPCs salen a defender!`
     });
-    showToast("⚔️ ¡Guerra activa en el puente! La policía no interviene.");
+    showToast("⚔️ ¡Guerra activa en el puente! NPCs de ambas ciudades salen a defender.");
   },
 
   registerAttack(attackerFaction) {
@@ -247,6 +258,257 @@ const BridgeWarEngine = {
       text: `🏆 ¡${winner.toUpperCase()} ganó la guerra del puente (${reason}) y tomó la bandera!`
     });
     showToast(`🏆 Victoria de ${winner.toUpperCase()} en el puente.`);
+  }
+};
+
+const TAXI_DESTINATIONS = [
+  { label: "Puente Central", x: 0, z: 0 },
+  { label: "Tienda Pueblo", x: -47, z: -77.5 },
+  { label: "Ferretería Pueblo", x: -36, z: -77.5 },
+  { label: "Taller Pueblo", x: -25, z: -77.5 },
+  { label: "Parque Pueblo", x: -89, z: 69 },
+  { label: "Cultivos Pueblo", x: -168, z: 118 },
+  { label: "Supermercado Orden", x: 47, z: -77.5 },
+  { label: "Ferretería Orden", x: 58, z: -77.5 },
+  { label: "Taller Orden", x: 69, z: -77.5 },
+  { label: "Parque Entrenamiento", x: 89, z: 69 },
+  { label: "Cultivos Orden", x: 168, z: 118 }
+];
+
+const TaxiSystem = {
+  ensurePopulation() {
+    if (!window.World3D) return;
+    if (!Array.isArray(World3D.npcs)) World3D.npcs = [];
+    if (World3D.npcs.length < 36 && World3D.scene && typeof World3D.createHumanoid === "function") {
+      const puebloCount = 22, ordenCount = 20;
+      const streetsX = [-152, -110, -68, -26];
+      const streetsZ = [-138, -92, -46, 46, 92, 138];
+      for (let i = World3D.npcs.length; i < puebloCount + ordenCount; i++) {
+        const isOrden = i >= puebloCount;
+        const faction = isOrden ? "orden" : "pueblo";
+        const baseX = (isOrden ? 1 : -1) * Math.abs(streetsX[i % streetsX.length]);
+        const baseZ = streetsZ[(i * 3) % streetsZ.length] + ((i % 2 === 0) ? -6 : 6);
+        const mesh = World3D.createHumanoid(isOrden ? 0x60a5fa : 0xfde047, i % 2 === 1, null);
+        mesh.position.set(baseX, 0, baseZ);
+        World3D.scene.add(mesh);
+        World3D.npcs.push({
+          id: `npc_city_${i}`, mesh, faction,
+          dir: i % 2 === 0 ? 1 : -1,
+          baseX, baseZ, homeX: baseX, homeZ: baseZ,
+          hp: 60, dead: false, respawnAt: 0, hitCd: 0,
+          inTaxi: false, taxiId: null, reservedByPlayer: false
+        });
+      }
+    }
+    World3D.npcs.forEach(n => {
+      if (!n.faction) n.faction = (n.baseX ?? n.mesh?.position?.x ?? 0) >= 0 ? "orden" : "pueblo";
+      if (typeof n.homeX !== "number") n.homeX = n.baseX ?? n.mesh?.position?.x ?? -40;
+      if (typeof n.homeZ !== "number") n.homeZ = n.baseZ ?? n.mesh?.position?.z ?? 0;
+    });
+
+    if (Array.isArray(World3D.traffic)) {
+      World3D.traffic.forEach((c, idx) => {
+        if (!c.isTaxi) return;
+        c.taxiState = c.taxiState || "patrol";
+        c.taxiTimer = c.taxiTimer || 0;
+        c.taxiTarget = c.taxiTarget || null;
+        c.passengerNpcId = c.passengerNpcId || null;
+        c.city = (c.laneX ?? c.mesh?.position?.x ?? 0) >= 0 ? "orden" : "pueblo";
+        c.taxiId = c.id || `taxi_${idx}`;
+      });
+    }
+  },
+
+  updateBotTaxis(dt) {
+    if (!state.isHost || !window.World3D) return;
+    this.ensurePopulation();
+    const now = serverNow();
+
+    World3D.traffic.forEach(c => {
+      if (!c.isTaxi || !c.mesh || !c.mesh.visible || c.saved || c.driver) return;
+      if (state.remoteEntities?.cars?.[c.id]?.drv) return;
+      if (state.taxiJob?.carId === c.id) return;
+
+      const city = c.city || (c.mesh.position.x >= 0 ? "orden" : "pueblo");
+      const cx = c.mesh.position.x, cz = c.mesh.position.z;
+
+      if (c.taxiState === "picking_wait" || c.taxiState === "dropping_wait") {
+        c.taxiTimer -= dt;
+        if (c.taxiTimer <= 0) {
+          if (c.taxiState === "picking_wait") {
+            const npc = World3D.npcs.find(n => n.id === c.passengerNpcId);
+            if (npc) { npc.inTaxi = true; npc.taxiId = c.id; npc.mesh.visible = false; }
+            const dest = TAXI_DESTINATIONS[Math.floor(Math.random() * TAXI_DESTINATIONS.length)];
+            c.taxiTarget = { x: dest.x, z: dest.z };
+            c.taxiState = "dropping";
+          } else {
+            const npc = World3D.npcs.find(n => n.id === c.passengerNpcId);
+            if (npc && !npc.dead) {
+              npc.inTaxi = false; npc.taxiId = null; npc.mesh.visible = true;
+              npc.mesh.position.set(cx + (city === "orden" ? -3.2 : 3.2), 0, cz + 2.5);
+              npc.baseX = npc.mesh.position.x; npc.baseZ = npc.mesh.position.z;
+            }
+            c.passengerNpcId = null;
+            c.taxiTarget = null;
+            c.taxiState = "patrol";
+            NetSync.addGovFunds(city, 1200);
+          }
+        }
+        return;
+      }
+
+      if (c.taxiState === "patrol" && Math.random() < dt * 0.14) {
+        const candidate = World3D.npcs.find(n => !n.dead && !n.inTaxi && !n.reservedByPlayer && n.faction === city && Math.hypot(n.mesh.position.x - cx, n.mesh.position.z - cz) < 75);
+        if (candidate) {
+          c.passengerNpcId = candidate.id;
+          c.taxiTarget = { x: candidate.mesh.position.x, z: candidate.mesh.position.z };
+          c.taxiState = "picking";
+        }
+      }
+
+      if (c.taxiTarget && (c.taxiState === "picking" || c.taxiState === "dropping")) {
+        const dx = c.taxiTarget.x - cx, dz = c.taxiTarget.z - cz, dist = Math.hypot(dx, dz) || 1;
+        if (dist <= 6.2) {
+          c.taxiTimer = 1.6;
+          c.taxiState = c.taxiState === "picking" ? "picking_wait" : "dropping_wait";
+          return;
+        }
+        const spd = 11.5;
+        const nx = cx + (dx / dist) * spd * dt;
+        const nz = cz + (dz / dist) * spd * dt;
+        if (World3D.canMoveTo(nx, nz, 1.8)) {
+          c.mesh.position.set(nx, 0, nz);
+          c.mesh.rotation.y = Math.atan2(dz, dx);
+        }
+      }
+    });
+
+    // NPCs caminantes + defensa diaria en guerra
+    World3D.npcs.forEach(n => {
+      if (n.dead) {
+        if (now >= n.respawnAt) { n.dead = false; n.hp = 60; n.inTaxi = false; n.mesh.visible = true; n.mesh.position.set(n.homeX, 0, n.homeZ); }
+        return;
+      }
+      if (n.inTaxi || n.reservedByPlayer) return;
+
+      if (state.war.active) {
+        const goalX = n.faction === "pueblo" ? -8.5 : 8.5;
+        const goalZ = ((n.id.charCodeAt(n.id.length - 1) % 5) - 2) * 3.1;
+        const dx = goalX - n.mesh.position.x, dz = goalZ - n.mesh.position.z, dist = Math.hypot(dx, dz) || 1;
+        if (dist > 2.2) {
+          const spd = 7.4;
+          const nx = n.mesh.position.x + (dx / dist) * spd * dt;
+          const nz = n.mesh.position.z + (dz / dist) * spd * dt;
+          if (nx >= -26 && nx <= 26) { n.mesh.position.x = nx; n.mesh.position.z = nz; }
+          n.mesh.rotation.y = Math.atan2(dx, dz);
+        } else {
+          n.mesh.rotation.y = n.faction === "pueblo" ? Math.PI / 2 : -Math.PI / 2;
+        }
+        n.hitCd = Math.max(0, (n.hitCd || 0) - dt);
+        const enemyBot = World3D.armyBots.find(a => !a.dead && a.faction !== n.faction && Math.hypot(a.mesh.position.x - n.mesh.position.x, a.mesh.position.z - n.mesh.position.z) < 22);
+        if (enemyBot && n.hitCd <= 0) {
+          n.hitCd = 2.2;
+          enemyBot.hp -= 6;
+          World3D.spawnTracer(n.mesh.position.x, n.mesh.position.z, Math.atan2(enemyBot.mesh.position.x - n.mesh.position.x, enemyBot.mesh.position.z - n.mesh.position.z), false);
+          if (enemyBot.hp <= 0) {
+            enemyBot.dead = true; enemyBot.respawnAt = now + 12000; enemyBot.mesh.visible = false;
+            NetSync.updateEntityDamage("armyBots", enemyBot.id, 0, true);
+          }
+        }
+        World3D.animateHumanoid(n.mesh, dist > 2.2 ? 7.8 : 0, dt, null, false, n.hitCd > 1.85 ? 0.8 : 0, "gun");
+        return;
+      }
+
+      n.mesh.position.x += n.dir * 2.5 * dt;
+      if (Math.abs(n.mesh.position.x - n.baseX) > 12) n.dir *= -1;
+      n.mesh.rotation.y = n.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+      World3D.animateHumanoid(n.mesh, 2.5, dt);
+    });
+  },
+
+  startPlayerJob(car) {
+    this.ensurePopulation();
+    const p = state.player;
+    const pool = (World3D.npcs || []).filter(n => !n.dead && !n.inTaxi && !n.reservedByPlayer);
+    const passenger = pool.sort((a, b) => Math.hypot(a.mesh.position.x - p.x, a.mesh.position.z - p.z) - Math.hypot(b.mesh.position.x - p.x, b.mesh.position.z - p.z))[0];
+    if (!passenger) return showToast("No hay pasajeros disponibles cerca ahora.");
+    passenger.reservedByPlayer = true;
+    const dest = TAXI_DESTINATIONS[Math.floor(Math.random() * TAXI_DESTINATIONS.length)];
+    const pickup = { x: passenger.mesh.position.x, z: passenger.mesh.position.z, label: "Pasajero (Recogida)" };
+    const dropoff = { x: dest.x, z: dest.z, label: `Destino: ${dest.label}` };
+    const distM = Math.max(25, Math.round(Math.hypot(dropoff.x - pickup.x, dropoff.z - pickup.z)));
+    const fare = Math.round((12000 + distM * 160) * getPayMultiplier());
+
+    state.taxiJob = {
+      active: true, phase: "to_pickup", carId: car?.id || null,
+      passengerId: passenger.id, pickup, dropoff, fare, dwellTimer: 0
+    };
+    state.gpsTarget = { label: pickup.label, x: pickup.x, z: pickup.z, isTaxi: true, color: "#22c55e" };
+    World3D.setTaxiMarker?.(pickup.x, pickup.z, "pickup");
+    showToast(`🚕 Servicio de taxi activo. Ve al círculo verde a recoger al pasajero (${fmtCOP(fare)}).`);
+    Game.updateHUD();
+  },
+
+  updatePlayerJob(dt) {
+    const job = state.taxiJob;
+    if (!job || !job.active) return;
+    if (!state.inVehicle || (job.carId && state.inVehicle.id !== job.carId)) {
+      this.cancelPlayerJob("Saliste del taxi; turno cancelado.");
+      return;
+    }
+    const p = state.player;
+    const target = job.phase === "to_pickup" ? job.pickup : job.dropoff;
+    const dist = Math.hypot(p.x - target.x, p.z - target.z);
+
+    if (dist <= 6.8) {
+      job.dwellTimer = (job.dwellTimer || 0) + dt;
+      if (job.dwellTimer >= 1.1) {
+        job.dwellTimer = 0;
+        if (job.phase === "to_pickup") {
+          const npc = (World3D.npcs || []).find(n => n.id === job.passengerId);
+          if (npc) { npc.inTaxi = true; npc.mesh.visible = false; }
+          job.phase = "to_dropoff";
+          state.gpsTarget = { label: job.dropoff.label, x: job.dropoff.x, z: job.dropoff.z, isTaxi: true, color: "#22c55e" };
+          World3D.setTaxiMarker?.(job.dropoff.x, job.dropoff.z, "dropoff");
+          SoundFX.coin?.(0.7);
+          showToast("🙋 Pasajero a bordo. Llévalo al círculo verde de destino.");
+          Game.updateHUD();
+        } else {
+          const npc = (World3D.npcs || []).find(n => n.id === job.passengerId);
+          if (npc && !npc.dead) {
+            npc.inTaxi = false; npc.reservedByPlayer = false; npc.mesh.visible = true;
+            npc.mesh.position.set(p.x + 3.0, 0, p.z + 2.2);
+            npc.baseX = npc.mesh.position.x; npc.baseZ = npc.mesh.position.z;
+          }
+          const reward = job.fare;
+          p.money += reward; state.sessionEarned += reward;
+          Game.recordDailyObjective("work");
+          Game.gainXP(20);
+          Game.spawnFloatingText(p.x, 3.6, p.z, `+${fmtCOP(reward)}`, "heal");
+          SoundFX.coin?.(1);
+          showToast(`🚕 ¡Viaje completado! +${fmtCOP(reward)} y +20 XP.`);
+          state.taxiJob = null;
+          if (state.gpsTarget?.isTaxi) state.gpsTarget = null;
+          World3D.clearTaxiMarker?.();
+          Game.saveProfile();
+          Game.updateHUD();
+        }
+      }
+    } else {
+      job.dwellTimer = 0;
+    }
+  },
+
+  cancelPlayerJob(msg = "") {
+    const job = state.taxiJob;
+    if (job?.passengerId) {
+      const npc = (World3D.npcs || []).find(n => n.id === job.passengerId);
+      if (npc) { npc.inTaxi = false; npc.reservedByPlayer = false; npc.mesh.visible = true; }
+    }
+    state.taxiJob = null;
+    if (state.gpsTarget?.isTaxi) state.gpsTarget = null;
+    World3D.clearTaxiMarker?.();
+    if (msg) showToast(msg);
   }
 };
 
@@ -283,6 +545,7 @@ const Game = {
       return;
     }
     state.started = true;
+    TaxiSystem.ensurePopulation();
     document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("hud").classList.remove("hidden");
     World3D.restoreGaragedCar();
@@ -535,7 +798,7 @@ const Game = {
       targets.push({ x: player.x, z: player.z, user: player.user, inTank: player.inTank, isLocal: true });
     }
     Object.entries(state.otherPlayers || {}).forEach(([id, remote]) => {
-      if (Number(remote.wnt) !== 1 || Number(remote.hid) === 1 || !Number.isFinite(Number(remote.x)) || !Number.isFinite(Number(remote.z))) return;
+      if (Number(remote.wnt) !== 1 || isRemoteHidden(remote, now) || !Number.isFinite(Number(remote.x)) || !Number.isFinite(Number(remote.z))) return;
       if ((Number(remote.x) < 0 ? "pueblo" : "orden") !== city) return;
       targets.push({ x: Number(remote.x), z: Number(remote.z), user: remote.user || id, inTank: Number(remote.tank) === 1, isLocal: false });
     });
@@ -551,12 +814,11 @@ const Game = {
     return nearest;
   },
 
-  // Vector de movimiento unificado relativo a la cámara (izquierda/derecha/adelante/atrás exactos)
   computeCameraRelativeMove(forward, right, camYaw) {
     const fwdX = Math.sin(camYaw);
     const fwdZ = Math.cos(camYaw);
-    const rightX = -Math.cos(camYaw);
-    const rightZ = Math.sin(camYaw);
+    const rightX = Math.cos(camYaw);
+    const rightZ = -Math.sin(camYaw);
     const dx = fwdX * forward + rightX * right;
     const dz = fwdZ * forward + rightZ * right;
     const mag = Math.hypot(dx, dz);
@@ -566,7 +828,6 @@ const Game = {
     const dirZ = dz / mag;
     return { mag: clamped, dirX, dirZ, angle: Math.atan2(dirX, dirZ) };
   },
-
 
   useWeapon() {
     if (state.dead || state.busyAction) return;
@@ -608,12 +869,13 @@ const Game = {
 
   applyAreaDamage(range, dmg, weapon) {
     const p = state.player;
+    const now = serverNow();
     let hitAny = false;
     const armyCap = GAME_CONFIG.armyMaxHp || 450;
 
     Object.values(state.otherPlayers).forEach(op => {
       if (state.war.active && op.faction === p.faction) return;
-      if (serverNow() < (op.hid || 0)) return;
+      if (isRemoteHidden(op, now)) return;
       if (Math.hypot(op.x - p.x, op.z - p.z) <= range) {
         NetSync.sendCombatHit(op.user, dmg, weapon);
         this.spawnFloatingText(op.x, 3.3, op.z, `-${dmg}`, "dmg");
@@ -634,7 +896,7 @@ const Game = {
       hitAny = true;
       if (Math.abs(p.x) < 28 && Math.abs(p.z) < 16) BridgeWarEngine.registerAttack(p.faction);
       if (a.hp <= 0) {
-        a.dead = true; a.respawnAt = serverNow() + 14000; a.mesh.visible = false;
+        a.dead = true; a.respawnAt = now + 14000; a.mesh.visible = false;
         const reward = Math.round(9000 * getPayMultiplier());
         p.money += reward; state.sessionEarned += reward; this.gainXP(18);
         this.spawnFloatingText(a.mesh.position.x, 3.8, a.mesh.position.z, `+${fmtCOP(reward)}`, "heal");
@@ -652,9 +914,9 @@ const Game = {
         it.hp -= dmg; hitAny = true;
         this.spawnFloatingText(it.mesh.position.x, 3.2, it.mesh.position.z, `-${dmg}`, "dmg");
         if (group !== "cows" && group !== "bulls" && !state.war.active) this.setWanted();
-        if (group === "bulls") { it.angryUntil = serverNow() + 20000; state.bullsAngryUntil = it.angryUntil; }
+        if (group === "bulls") { it.angryUntil = now + 20000; state.bullsAngryUntil = it.angryUntil; }
         if (it.hp <= 0) {
-          it.dead = true; it.respawnAt = serverNow() + 22000; it.mesh.visible = false;
+          it.dead = true; it.respawnAt = now + 22000; it.mesh.visible = false;
           if (onKill) onKill(it);
           if (baseReward > 0) {
             const reward = Math.round(baseReward * getPayMultiplier());
@@ -711,7 +973,7 @@ const Game = {
         const bld = World3D.mapBuildings.find(b => b.id === hId);
         if (!bld || !parts?.roofTurret || now - (state.turretCd[hId] || 0) < tCd) return;
         const intruder = Object.values(state.otherPlayers).find(op => {
-          if (op.user === h.owner || now < (op.hid || 0)) return false;
+          if (op.user === h.owner || isRemoteHidden(op, now)) return false;
           return (op.faction !== p.faction || op.wnt === 1) && Math.hypot(op.x - bld.x, op.z - bld.z) <= tRange;
         });
         if (intruder) {
@@ -807,7 +1069,7 @@ const Game = {
 
     if (state.isHost) {
       World3D.traffic.forEach(c => {
-        if (c.saved || c.driver === p.user) return;
+        if (c.saved || c.driver === p.user || c.isTaxi) return;
         const rc = rem.cars?.[c.id];
         if (rc && rc.sold) { c.mesh.visible = false; return; }
         if (rc && rc.drv && rc.drv !== state.playerId) {
@@ -913,6 +1175,8 @@ const Game = {
         World3D.animateHumanoid(pb.mesh, chasing ? 7.8 : 0, dt, null, false, pb.hitCd > 0.9 ? 0.8 : 0, "gun");
       });
 
+      TaxiSystem.updateBotTaxis(dt);
+
       World3D.cows.forEach(c => {
         if (c.dead) {
           if (c.stakeMesh) c.stakeMesh.visible = false;
@@ -997,26 +1261,22 @@ const Game = {
           }
         });
       }
+      World3D.npcs.forEach(n => {
+        const remote = rem.npcs?.[n.id];
+        if (!remote) return;
+        n.dead = !!remote.d; if (typeof remote.h === "number") n.hp = remote.h;
+        n.inTaxi = !!remote.t;
+        n.mesh.visible = !n.dead && !n.inTaxi;
+        if (!n.dead && !n.inTaxi) {
+          n.mesh.position.x += (remote.x - n.mesh.position.x) * Math.min(1, dt * 10);
+          n.mesh.position.z += (remote.z - n.mesh.position.z) * Math.min(1, dt * 10);
+          n.mesh.rotation.y = remote.r || 0;
+        }
+      });
     }
 
-    World3D.npcs.forEach(n => {
-      const remote = rem.npcs?.[n.id];
-      if (!state.isHost && remote) { n.dead = !!remote.d; if (typeof remote.h === "number") n.hp = remote.h; n.mesh.visible = !n.dead; }
-      if (n.dead) { if (state.isHost && now >= n.respawnAt) { n.dead = false; n.hp = 60; n.mesh.visible = true; } return; }
-      if (state.isHost) {
-        n.mesh.position.x += n.dir * 2.5 * dt;
-        if (Math.abs(n.mesh.position.x - n.baseX) > 12) n.dir *= -1;
-        n.mesh.rotation.y = n.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
-        World3D.animateHumanoid(n.mesh, 2.5, dt);
-      } else if (remote) {
-        n.mesh.position.x += (remote.x - n.mesh.position.x) * Math.min(1, dt * 10);
-        n.mesh.position.z += (remote.z - n.mesh.position.z) * Math.min(1, dt * 10);
-        n.mesh.rotation.y = remote.r || 0;
-        n.mesh.visible = !remote.d;
-      }
-    });
-
     if (state.isHost) BridgeWarEngine.update(dt);
+    TaxiSystem.updatePlayerJob(dt);
 
     if (!state.war.active && state.isHost) {
       state.armyHitCd = Math.max(0, (state.armyHitCd || 0) - dt);
@@ -1108,7 +1368,6 @@ const Game = {
     state.nearbyTarget = null;
     if (state.inVehicle) { btn.classList.add("hidden"); return; }
 
-    // Si llevas una vaca con manila, siempre puedes soltarla o anclarla donde estés
     if (state.tiedCow && !state.tiedCow.dead) {
       state.nearbyTarget = { type: "cow", cowRef: state.tiedCow, id: state.tiedCow.id };
       txt.textContent = "🪢 Soltar / Anclar vaca (3 m)";
@@ -1156,7 +1415,7 @@ const Game = {
     for (const c of World3D.traffic) {
       if (c.mesh.visible && !c.saved && Math.hypot(c.mesh.position.x - p.x, c.mesh.position.z - p.z) <= 4.4) {
         state.nearbyTarget = { type: "car", carRef: c };
-        txt.textContent = c.parked ? "🚗 Subir" : "🚗 Robar / Subir";
+        txt.textContent = c.isTaxi ? "🚕 Trabajar / Subir Taxi" : (c.parked ? "🚗 Subir" : "🚗 Robar / Subir");
         btn.classList.remove("hidden"); return;
       }
     }
@@ -1273,24 +1532,17 @@ const Game = {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c || state.tiedCow !== c) return;
     c.tied = false; c.anchored = true;
-    // Se ancla exactamente en el punto donde está el jugador
-    c.anchorX = state.player.x;
-    c.anchorZ = state.player.z;
+    c.anchorX = state.player.x; c.anchorZ = state.player.z;
     c.mesh.position.set(c.anchorX, 0, c.anchorZ);
-    if (c.stakeMesh) {
-      c.stakeMesh.position.set(c.anchorX, 0.45, c.anchorZ);
-      c.stakeMesh.visible = true;
-    }
+    if (c.stakeMesh) { c.stakeMesh.position.set(c.anchorX, 0.45, c.anchorZ); c.stakeMesh.visible = true; }
     state.tiedCow = null;
-    this.closeModal();
-    showToast("📌 Vaca anclada aquí: se moverá 3 m a la redonda.");
+    this.closeModal(); showToast("📌 Vaca anclada aquí: se moverá 3 m a la redonda.");
   },
   releaseCow(cowId, returnRope = true) {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c) return;
     if (state.tiedCow === c) state.tiedCow = null;
-    c.tied = false;
-    c.anchored = false;
+    c.tied = false; c.anchored = false;
     if (c.stakeMesh) c.stakeMesh.visible = false;
     if (returnRope) state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
     this.saveProfile(); this.closeModal(); showToast(returnRope ? "🪢 Soltaste la vaca y recuperaste la manila." : "Vaca soltada.");
@@ -1521,11 +1773,16 @@ const Game = {
     World3D.playerMesh.visible = false;
     this.updateVehicleButtons();
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
-    showToast("🚗 Subiste al vehículo.");
+    if (car.isTaxi && !state.taxiJob?.active) {
+      TaxiSystem.startPlayerJob(car);
+    } else {
+      showToast("🚗 Subiste al vehículo.");
+    }
   },
   exitVehicle(silent = false) {
     if (!state.inVehicle) return true;
     const car = state.inVehicle;
+    if (state.taxiJob?.active) TaxiSystem.cancelPlayerJob();
     state.player.x = car.mesh.position.x + 2.6; state.player.z = car.mesh.position.z + 1.8;
     World3D.playerMesh.visible = true; World3D.playerMesh.position.set(state.player.x, 0, state.player.z);
     car.driver = null;
@@ -1557,6 +1814,7 @@ const Game = {
   storeCurrentCar() {
     if (!state.inVehicle) return;
     const car = state.inVehicle;
+    if (state.taxiJob?.active) TaxiSystem.cancelPlayerJob();
     state.player.garagedCar = { x: car.mesh.position.x, z: car.mesh.position.z, rotY: car.mesh.rotation.y, color: state.player.ownedCar?.color || car.color || 0xef4444, neon: !!state.player.ownedCar?.neon };
     state.player.ownedCar = state.player.ownedCar || { color: car.color || 0xef4444, neon: false };
     state.player.x = car.mesh.position.x + 2.6; state.player.z = car.mesh.position.z + 1.8;
@@ -1589,6 +1847,7 @@ const Game = {
   triggerDeath(cause = "hospital") {
     if (state.dead) return;
     state.dead = true; state.deathCause = cause; state.respawnEndAt = Date.now() + 5000;
+    if (state.taxiJob?.active) TaxiSystem.cancelPlayerJob();
     if (state.inVehicle) this.exitVehicle(true);
     state.player.inTank = false;
     const lost = Math.round(state.player.money * 0.12);
@@ -1643,42 +1902,43 @@ const Game = {
       gpsEl.textContent = `🧭 GPS: ${state.gpsTarget.label} (${dist} m)`;
       gpsEl.classList.remove("hidden");
     } else gpsEl.classList.add("hidden");
+
+    const targetHud = document.getElementById("target-hud");
+    if (targetHud) {
+      if (state.taxiJob?.active) {
+        targetHud.classList.remove("hidden");
+        document.getElementById("target-name").textContent = state.taxiJob.phase === "to_pickup" ? "🟢 Recoger pasajero" : "🟢 Dejar pasajero";
+        document.getElementById("target-hp-text").textContent = fmtCOP(state.taxiJob.fare);
+        document.getElementById("target-hp-fill").style.width = state.taxiJob.phase === "to_pickup" ? "50%" : "100%";
+      } else {
+        targetHud.classList.add("hidden");
+      }
+    }
     this.updateWarBoard();
   },
 
-  // Minimapa giratorio mejorado con GPS guiado e iconos muy pequeños
   drawMinimap() {
     const canvas = document.getElementById("minimap-canvas"); if (!canvas) return;
     const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height, p = state.player;
     const cx = w / 2, cy = h / 2, radius = w / 2;
-    const zoom = 1.15; // px por metro en el minimapa
+    const zoom = 1.15;
 
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.clip();
+    ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.clip();
 
-    // Fondo base
-    ctx.fillStyle = "#1e293b";
-    ctx.fillRect(0, 0, w, h);
-
-    // Rotar el mundo alrededor del jugador según hacia dónde vaya
+    ctx.fillStyle = "#1e293b"; ctx.fillRect(0, 0, w, h);
     ctx.translate(cx, cy);
     ctx.rotate(p.rotY || 0);
     ctx.scale(zoom, zoom);
     ctx.translate(-p.x, -p.z);
 
-    // Terrenos Pueblo (oeste) y Orden (este)
     const H = GAME_CONFIG.worldHalf;
     ctx.fillStyle = "#365314"; ctx.fillRect(-H, -H, H - 12, H * 2);
     ctx.fillStyle = "#334155"; ctx.fillRect(12, -H, H - 12, H * 2);
-
-    // Río y puente
     ctx.fillStyle = "#0284c7"; ctx.fillRect(-12, -H, 24, H * 2);
     ctx.fillStyle = "#94a3b8"; ctx.fillRect(-14, -8.5, 28, 17);
 
-    // Calles principales
     ctx.fillStyle = "#0f172a";
     ctx.fillRect(-157, -7.5, 314, 15);
     [-138, -92, -46, 46, 92, 138].forEach(z => {
@@ -1689,7 +1949,6 @@ const Game = {
       ctx.fillRect(x - 4.5, -143, 9, 286);
     });
 
-    // Edificios e iconos muy pequeños
     if (window.World3D?.mapBuildings) {
       World3D.mapBuildings.forEach(b => {
         ctx.fillStyle = b.type === "governor" ? "#eab308" : b.type === "police_station" ? "#2563eb" : b.type === "hospital" ? "#f8fafc" : b.type === "park" ? "#16a34a" : "#64748b";
@@ -1697,73 +1956,34 @@ const Game = {
       });
     }
 
-    // Escondites (puntos negros muy pequeños)
-    if (window.World3D?.hidingSpots) {
-      World3D.hidingSpots.forEach(s => {
-        if (state.hidingSpotsUsedDay[s.id] !== state.dayIndex) {
-          ctx.fillStyle = "#000000";
-          ctx.beginPath(); ctx.arc(s.x, s.z, 2.0, 0, Math.PI * 2); ctx.fill();
-        }
-      });
-    }
-
-    // Vacas atadas/ancladas (punto blanco diminuto)
-    if (window.World3D?.cows) {
-      World3D.cows.forEach(c => {
-        if (!c.dead && (c.anchored || state.tiedCow === c)) {
-          ctx.fillStyle = c.anchored ? "#fde047" : "#f97316";
-          ctx.beginPath(); ctx.arc(c.mesh.position.x, c.mesh.position.z, 1.4, 0, Math.PI * 2); ctx.fill();
-        }
-      });
-    }
-
-    // Ruta GPS guiada en el minimapa
     if (state.gpsTarget) {
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.z);
-      ctx.lineTo(state.gpsTarget.x, state.gpsTarget.z);
-      ctx.stroke();
+      const gpsCol = state.gpsTarget.isTaxi ? "#22c55e" : "#38bdf8";
+      ctx.strokeStyle = gpsCol; ctx.lineWidth = 1.8; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(p.x, p.z); ctx.lineTo(state.gpsTarget.x, state.gpsTarget.z); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath(); ctx.arc(state.gpsTarget.x, state.gpsTarget.z, 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = gpsCol;
+      ctx.beginPath(); ctx.arc(state.gpsTarget.x, state.gpsTarget.z, 3.4, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Otros jugadores (puntos diminutos)
     Object.values(state.otherPlayers).forEach(op => {
-      if (serverNow() < (op.hid || 0)) return;
+      if (isRemoteHidden(op)) return;
       ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
       ctx.beginPath(); ctx.arc(op.x, op.z, 1.8, 0, Math.PI * 2); ctx.fill();
     });
 
     ctx.restore();
 
-    // Indicador de borde para destino GPS si queda fuera del radio visible
     if (state.gpsTarget) {
-      const dx = state.gpsTarget.x - p.x;
-      const dz = state.gpsTarget.z - p.z;
-      const dist = Math.hypot(dx, dz);
+      const dx = state.gpsTarget.x - p.x, dz = state.gpsTarget.z - p.z, dist = Math.hypot(dx, dz);
       if (dist * zoom > radius - 8) {
         const ang = Math.atan2(dz, dx) + (p.rotY || 0);
-        const mx = cx + Math.cos(ang) * (radius - 7);
-        const my = cy + Math.sin(ang) * (radius - 7);
-        ctx.fillStyle = "#38bdf8";
-        ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = state.gpsTarget.isTaxi ? "#22c55e" : "#38bdf8";
+        ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * (radius - 7), cy + Math.sin(ang) * (radius - 7), 3.2, 0, Math.PI * 2); ctx.fill();
       }
     }
 
-    // Flecha del jugador fija mirando hacia arriba (el mapa gira a tu alrededor)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.moveTo(0, -5);
-    ctx.lineTo(3.5, 4);
-    ctx.lineTo(-3.5, 4);
-    ctx.closePath();
-    ctx.fill();
+    ctx.save(); ctx.translate(cx, cy); ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.moveTo(0, -5); ctx.lineTo(3.5, 4); ctx.lineTo(-3.5, 4); ctx.closePath(); ctx.fill();
     ctx.restore();
   },
 
@@ -1779,7 +1999,7 @@ const Game = {
     };
     const now = serverNow();
     Object.entries(state.otherPlayers).forEach(([id, op]) => {
-      if (now < (op.hid || 0)) return;
+      if (isRemoteHidden(op, now)) return;
       const b = state.chatBubbles[id];
       if (b && now - b.ts < 8000) project(op.x, 4.1, op.z, escapeHTML(b.text), "chat-bubble");
       project(op.x, 3.5, op.z, `${op.faction === "orden" ? "🔵" : "🟡"} ${escapeHTML(op.name)}${op.verified ? " ✓" : ""}`, "name-tag");
@@ -1889,12 +2109,9 @@ const PhoneUI = {
   drawBigMap() {
     const canvas = document.getElementById("gps-big-map");
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const w = canvas.width, h = canvas.height;
-    const H = GAME_CONFIG.worldHalf;
-    const scale = w / (H * 2);
-    const toX = x => (x + H) * scale;
-    const toY = z => (z + H) * scale;
+    const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+    const H = GAME_CONFIG.worldHalf, scale = w / (H * 2);
+    const toX = x => (x + H) * scale, toY = z => (z + H) * scale;
 
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = "#365314"; ctx.fillRect(0, 0, w / 2, h);
@@ -1902,7 +2119,6 @@ const PhoneUI = {
     ctx.fillStyle = "#0284c7"; ctx.fillRect(toX(-12), 0, 24 * scale, h);
     ctx.fillStyle = "#94a3b8"; ctx.fillRect(toX(-14), toY(-8.5), 28 * scale, 17 * scale);
 
-    // Calles
     ctx.fillStyle = "#0f172a";
     ctx.fillRect(toX(-157), toY(-7.5), 314 * scale, 15 * scale);
     [-138, -92, -46, 46, 92, 138].forEach(z => {
@@ -1913,89 +2129,45 @@ const PhoneUI = {
       ctx.fillRect(toX(x - 4.5), toY(-143), 9 * scale, 286 * scale);
     });
 
-    // Edificios diminutos
-    if (window.World3D?.mapBuildings) {
-      World3D.mapBuildings.forEach(b => {
-        ctx.fillStyle = b.type === "governor" ? "#eab308" : b.type === "police_station" ? "#2563eb" : b.type === "hospital" ? "#f8fafc" : b.type === "park" ? "#16a34a" : "#64748b";
-        ctx.fillRect(toX(b.x - b.w / 2), toY(b.z - b.d / 2), Math.max(2, b.w * scale), Math.max(2, b.d * scale));
-      });
-    }
-
-    // Escondites (puntos negros muy pequeños)
-    if (window.World3D?.hidingSpots) {
-      World3D.hidingSpots.forEach(s => {
-        if (state.hidingSpotsUsedDay[s.id] !== state.dayIndex) {
-          ctx.fillStyle = "#000000";
-          ctx.beginPath(); ctx.arc(toX(s.x), toY(s.z), 2.0, 0, Math.PI * 2); ctx.fill();
-        }
-      });
-    }
-
-    // Lugares clave (iconos muy pequeños: 2px)
-    const keySpots = [
-      ["#facc15", -47, -77.5], ["#f97316", -36, -77.5], ["#3b82f6", 47, -77.5],
-      ["#ef4444", -100, -123.5], ["#22c55e", -168, 118], ["#22c55e", 168, 118]
-    ];
-    keySpots.forEach(([col, x, z]) => {
-      ctx.fillStyle = col;
-      ctx.beginPath(); ctx.arc(toX(x), toY(z), 2.2, 0, Math.PI * 2); ctx.fill();
-    });
-
-    // Ruta GPS
     const p = state.player;
     if (state.gpsTarget) {
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(toX(p.x), toY(p.z));
-      ctx.lineTo(toX(state.gpsTarget.x), toY(state.gpsTarget.z));
-      ctx.stroke();
+      const gpsCol = state.gpsTarget.isTaxi ? "#22c55e" : "#38bdf8";
+      ctx.strokeStyle = gpsCol; ctx.lineWidth = 1.6; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(toX(p.x), toY(p.z)); ctx.lineTo(toX(state.gpsTarget.x), toY(state.gpsTarget.z)); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath(); ctx.arc(toX(state.gpsTarget.x), toY(state.gpsTarget.z), 3.0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = gpsCol; ctx.beginPath(); ctx.arc(toX(state.gpsTarget.x), toY(state.gpsTarget.z), 3.6, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Otros jugadores (puntos muy pequeños)
     Object.values(state.otherPlayers).forEach(op => {
-      if (serverNow() < (op.hid || 0)) return;
+      if (isRemoteHidden(op)) return;
       ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
       ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 2.0, 0, Math.PI * 2); ctx.fill();
     });
 
-    // Jugador local (punto blanco pequeño)
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath(); ctx.arc(toX(p.x), toY(p.z), 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(toX(p.x), toY(p.z), 2.8, 0, Math.PI * 2); ctx.fill();
   },
   handleMapClick(e) {
-    const canvas = document.getElementById("gps-big-map");
-    if (!canvas) return;
+    const canvas = document.getElementById("gps-big-map"); if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const rx = (e.clientX - rect.left) / rect.width;
-    const rz = (e.clientY - rect.top) / rect.height;
+    const rx = (e.clientX - rect.left) / rect.width, rz = (e.clientY - rect.top) / rect.height;
     const H = GAME_CONFIG.worldHalf;
-    const x = Math.round(rx * H * 2 - H);
-    const z = Math.round(rz * H * 2 - H);
+    const x = Math.round(rx * H * 2 - H), z = Math.round(rz * H * 2 - H);
     state.gpsTarget = { label: `Punto (${x}, ${z})`, x, z };
-    Game.updateHUD();
-    this.drawBigMap();
-    showToast(`🧭 GPS fijado en (${x}, ${z}).`);
+    Game.updateHUD(); this.drawBigMap(); showToast(`🧭 GPS fijado en (${x}, ${z}).`);
   },
   render() {
     const el = document.getElementById("phone-content"), p = state.player;
     if (this.tab === "social") {
       el.innerHTML = `<textarea id="post-text" rows="2" maxlength="180" placeholder="Publica en el muro..."></textarea><button class="btn-primary" onclick="PhoneUI.publish()">Publicar</button><div class="posts-list">${state.socialPosts.map(post => `<div class="post"><b>${escapeHTML(post.author)}</b> <small>(${escapeHTML(post.faction || "libre")})</small><div>${escapeHTML(post.text)}</div>${post.author === p.name ? `<button onclick="NetSync.deletePost('${escapeHTML(post.id)}')">Eliminar</button>` : ""}</div>`).join("")}</div>`;
     } else if (this.tab === "gps") {
-      const destinations = [
-        ["Puente Central", 0, 0], ["Balsa Río", 0, GAME_CONFIG.raftZ], ["Tienda Pueblo", -47, -77.5],
-        ["Ferretería Pueblo", -36, -77.5], ["Supermercado Orden", 47, -77.5], ["Mercado Clandestino", -100, -123.5],
-        ["Cultivos Pueblo", -168, 118], ["Cultivos Orden", 168, 118]
-      ];
-      el.innerHTML = `<canvas id="gps-big-map" class="gps-map-canvas" width="300" height="300" onclick="PhoneUI.handleMapClick(event)"></canvas><div class="modal-list"><button onclick="state.gpsTarget=null;Game.updateHUD();PhoneUI.render();">❌ Limpiar GPS</button>${destinations.map(([label, x, z]) => `<button onclick="state.gpsTarget={label:'${label}',x:${x},z:${z}};Game.updateHUD();PhoneUI.render();">📍 ${label} (${Math.round(Math.hypot(x - p.x, z - p.z))} m)</button>`).join("")}</div>`;
+      el.innerHTML = `<canvas id="gps-big-map" class="gps-map-canvas" width="300" height="300" onclick="PhoneUI.handleMapClick(event)"></canvas><div class="modal-list"><button onclick="state.gpsTarget=null;TaxiSystem.cancelPlayerJob();Game.updateHUD();PhoneUI.render();">❌ Limpiar GPS / Taxi</button>${TAXI_DESTINATIONS.map(d => `<button onclick="state.gpsTarget={label:'${d.label}',x:${d.x},z:${d.z}};Game.updateHUD();PhoneUI.render();">📍 ${d.label} (${Math.round(Math.hypot(d.x - p.x, d.z - p.z))} m)</button>`).join("")}</div>`;
       this.drawBigMap();
     } else if (this.tab === "objectives") {
+      const taxiBtn = state.inVehicle?.isTaxi
+        ? `<button onclick="TaxiSystem.startPlayerJob(state.inVehicle);PhoneUI.close();">🚕 Iniciar carrera de taxi (círculo verde)</button>`
+        : `<button onclick="showToast('Súbete a un taxi amarillo para iniciar carreras.');">🚕 Taxi: sube a un taxi amarillo</button>`;
       const list = SHORT_MISSIONS.map(m => `<button onclick="state.activeMission={...${JSON.stringify(m)}};state.gpsTarget={label:m.label,x:m.destX,z:m.destZ,isMission:true};showToast('🎯 Misión activada');PhoneUI.close();">${m.emoji} ${m.label} (+${fmtCOP(m.rewardMoney)})</button>`).join("");
-      el.innerHTML = `<div class="modal-list">${list}</div>`;
+      el.innerHTML = `<div class="modal-list">${taxiBtn}${list}</div>`;
     } else if (this.tab === "contacts") {
       const peers = Object.values(state.otherPlayers).map(op => op.user).filter((v, i, a) => v && v !== p.user && a.indexOf(v) === i);
       const msgs = state.privateMessages.map(m => `<div class="post"><b>@${escapeHTML(m.from)}</b>: ${escapeHTML(m.text)}</div>`).join("");
