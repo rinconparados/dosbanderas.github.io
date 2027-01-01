@@ -112,6 +112,14 @@ const isRemoteHidden = (op, now = serverNow()) => {
   return Number(op.hid) > now;
 };
 
+const HOUSE_TIERS = {
+  1: { name: "Casa Básica", maxHp: 350, vaultMax: 100000, freeGuests: 0, counterDmg: 0, defense: 0.08, rent: 12000, upgradeCost: 220000 },
+  2: { name: "Casa Reforzada", maxHp: 750, vaultMax: 500000, freeGuests: 2, counterDmg: 28, defense: 0.22, rent: 24000, upgradeCost: 520000 },
+  3: { name: "Fortaleza", maxHp: 1400, vaultMax: 2000000, freeGuests: 4, counterDmg: 55, defense: 0.36, rent: 42000, upgradeCost: 0 }
+};
+
+const getHouseTier = lvl => HOUSE_TIERS[Math.max(1, Math.min(3, Number(lvl || 1)))];
+
 const BridgeWarEngine = {
   update(dt) {
     if (!state.started || !state.isHost || !window.World3D) return;
@@ -519,6 +527,7 @@ const Game = {
   keys: {}, lastTime: 0, netAccum: 0, hostAccum: 0, hudAccum: 0, uiAccum: 0, saveAccum: 0, eventAccum: 0,
   policeTargetAccum: 0, policeTargets: { pueblo: [], orden: [] },
   lastLightingKey: "",
+  houseEntryWarned: {},
 
   spawnFloatingText(x, y, z, text, cls = "dmg") {
     state.floatingTexts.push({ x, y, z, text, cls, life: 1.05, maxLife: 1.05 });
@@ -529,6 +538,7 @@ const Game = {
     state.player.bag = { ...state.player.bag, ...(profile.bag || {}) };
     state.player.vault = { money: 0, items: {}, ...(profile.vault || {}) };
     state.player.hp = Math.min(getMaxHP(), state.player.hp || 100);
+    state.player.sleep = Math.max(0, Math.min(100, Number(profile.sleep ?? 100)));
     state.playerId = state.player.user + "_" + Math.random().toString(36).slice(2, 7);
     try {
       World3D.init();
@@ -664,13 +674,14 @@ const Game = {
     });
   },
 
-  applyConsume(key, { hp = 0, hunger = 0, thirst = 0, energy = 0, msg = "" }) {
+  applyConsume(key, { hp = 0, hunger = 0, thirst = 0, energy = 0, sleep = 0, msg = "" }) {
     const p = state.player;
     p.bag[key]--;
     if (hp) p.hp = Math.min(getMaxHP(), p.hp + hp);
     if (hunger) p.hunger = Math.min(100, p.hunger + hunger);
     if (thirst) p.thirst = Math.min(100, p.thirst + thirst);
     if (energy) p.energy = Math.min(100, p.energy + energy);
+    if (sleep) p.sleep = Math.min(100, (p.sleep ?? 100) + sleep);
     showToast(msg);
   },
 
@@ -962,12 +973,40 @@ const Game = {
       if (spot.mesh) spot.mesh.visible = state.hidingSpotsUsedDay[spot.id] !== state.dayIndex;
     });
 
+    // Aviso de entrada a casa ajena y contraataque defensivo en casas nivel 2 y 3
+    if (Array.isArray(World3D.mapBuildings)) {
+      World3D.mapBuildings.forEach(bld => {
+        if (bld.type !== "house") return;
+        const h = state.houses?.[bld.id];
+        if (!h || !h.owner || h.owner === p.user || isHidden) return;
+        const dist = Math.hypot(bld.x - p.x, bld.z - p.z);
+        if (dist <= 9.5) {
+          if (!this.houseEntryWarned[bld.id] || now - this.houseEntryWarned[bld.id] > 20000) {
+            this.houseEntryWarned[bld.id] = now;
+            showToast(`⚠️ Estás entrando en la casa de @${h.owner} (Nv.${h.level || 1}).`);
+          }
+          const tier = getHouseTier(h.level || 1);
+          if (tier.counterDmg > 0 && (!state.houseCounterCd?.[bld.id] || now - state.houseCounterCd[bld.id] > 2600)) {
+            state.houseCounterCd = state.houseCounterCd || {};
+            state.houseCounterCd[bld.id] = now;
+            const cDmg = p.inTank ? Math.max(5, Math.round(tier.counterDmg * 0.25)) : tier.counterDmg;
+            p.hp = Math.max(0, p.hp - cDmg);
+            state.shakeTime = Math.max(state.shakeTime, 0.2);
+            SoundFX.shot(0.8);
+            this.spawnFloatingText(p.x, 3.2, p.z, `-${cDmg}`, "dmg");
+            if (p.hp <= 0) this.triggerDeath("hospital");
+          }
+        }
+      });
+    }
+
     if (state.isHost) {
-      const tRange = GAME_CONFIG.economy.houses.turretRange;
-      const tDmg = GAME_CONFIG.economy.houses.turretDamage;
-      const tCd = GAME_CONFIG.economy.houses.turretCooldownMs;
+      const tRange = GAME_CONFIG.economy?.houses?.turretRange || 26;
+      const tDmg = GAME_CONFIG.economy?.houses?.turretDamage || 24;
+      const tCd = GAME_CONFIG.economy?.houses?.turretCooldownMs || 1500;
+      state.turretCd = state.turretCd || {};
       Object.entries(state.houses || {}).forEach(([hId, h]) => {
-        if (!h || (h.level || 1) < 3 || (h.progress || 0) < 100) return;
+        if (!h || (h.level || 1) < 3 || (h.progress || 0) < 100 || h.turretEnabled === false) return;
         const parts = World3D.houseMeshes?.[hId];
         const bld = World3D.mapBuildings.find(b => b.id === hId);
         if (!bld || !parts?.roofTurret || now - (state.turretCd[hId] || 0) < tCd) return;
@@ -1048,9 +1087,15 @@ const Game = {
     if (World3D.waterMesh) World3D.waterMesh.position.y = -0.35 + Math.sin(now * 0.002) * 0.08;
     p.hunger = Math.max(0, p.hunger - dt * 0.09);
     p.thirst = Math.max(0, p.thirst - dt * 0.13);
-    p.sleep = Math.max(0, (p.sleep ?? 100) - dt * 0.04);
+    // Sueño de 24 horas-juego con caída acelerada bajo el 15%
+    const baseSleepDrain = dt * (24 / Math.max(60, (GAME_CONFIG.dayLengthSec || 360) * 12));
+    const sleepDrain = (p.sleep ?? 100) < 15 ? baseSleepDrain * 2.4 : baseSleepDrain;
+    p.sleep = Math.max(0, (p.sleep ?? 100) - sleepDrain);
+    if ((p.sleep ?? 100) < 15) {
+      p.energy = Math.max(0, p.energy - dt * 1.15);
+    }
     if (p.hunger <= 0 || p.thirst <= 0) { p.hp = Math.max(0, p.hp - dt * 1.6); if (p.hp <= 0) this.triggerDeath("hospital"); }
-    if (!state.sprinting) p.energy = Math.min(100, p.energy + dt * 2.2);
+    if (!state.sprinting) p.energy = Math.min(100, p.energy + dt * ((p.sleep ?? 100) < 15 ? 0.7 : 2.2));
     if (state.energyCrashAt && now - state.energyCrashAt < 18000) {
       p.energy = Math.max(5, p.energy - GAME_CONFIG.economy.energyDrink.crashEnergyDrain * dt * 0.12);
     }
@@ -1516,9 +1561,27 @@ const Game = {
     else if (t.type === "workshop") this.openWorkshopModal();
     else if (t.type === "illegal") { if (p.level < 6) return showToast("Mercado clandestino requiere Nivel 6."); this.openBlackMarketModal(); }
     else if (t.type === "hospital") { p.hp = getMaxHP(); p.hunger = 100; p.thirst = 100; p.sleep = 100; showToast("🏥 Salud restaurada."); this.updateHUD(); }
+    else if (t.type === "hotel") this.openHotelModal();
     else if (t.type === "police_station") { p.wantedUntil = 0; state.wantedCity = null; p.isPolice = !p.isPolice; showToast(p.isPolice ? "🚔 Servicio policial activado." : "Servicio policial desactivado."); }
     else if (t.type === "governor") this.openGovernorModal();
     else if (t.type === "house") this.openHouseModal(t);
+  },
+
+  openHotelModal() {
+    const p = state.player;
+    this.openModal("Hotel de Descanso", `<div class="modal-list"><small>Sueño actual: <strong>${Math.round(p.sleep ?? 100)}%</strong> · Energía: <strong>${Math.round(p.energy)}%</strong></small><button onclick="Game.bookHotelRoom(35000, 60, 40)">🛏️ Habitación Estándar ($35.000 · +60 sueño, +40 energía)</button><button onclick="Game.bookHotelRoom(75000, 100, 100)">🏨 Suite Completa ($75.000 · 100% sueño, energía y vida)</button></div>`);
+  },
+  bookHotelRoom(cost, sleepGain, energyGain) {
+    const p = state.player;
+    if (p.money < cost) return showToast("Dinero insuficiente para el hotel.");
+    p.money -= cost;
+    this.closeModal();
+    this.startTimedAction("work", "Descansando en el hotel...", 3200, () => {
+      p.sleep = Math.min(100, (p.sleep ?? 100) + sleepGain);
+      p.energy = Math.min(100, p.energy + energyGain);
+      if (sleepGain >= 100) p.hp = Math.min(getMaxHP(), p.hp + 35);
+      showToast("🏨 Descanso completado.");
+    });
   },
 
   leadCow(cowId) {
@@ -1625,29 +1688,135 @@ const Game = {
     if (p.money < cost) return showToast("Dinero insuficiente.");
     p.money -= cost; delete state.burningHouses[id];
     const h = state.houses[id] || { owner: p.user, level: 1, progress: 100 };
-    h.hp = GAME_CONFIG.economy.houses.levels[h.level || 1].maxHp;
+    h.hp = getHouseTier(h.level || 1).maxHp;
     NetSync.saveHouse(id, h); this.saveProfile(); this.updateHUD(); showToast("🚒 ¡Bomberos apagaron el incendio!"); this.closeModal();
   },
   openHouseModal(t) {
-    const p = state.player, h = state.houses[t.id] || { owner: null, progress: t.kind === "built_house" ? 100 : 0, level: 1, hp: 320, vault: { money: 0, items: {} } };
-    const lvl = Math.max(1, Math.min(3, Number(h.level || 1)));
-    const cfg = GAME_CONFIG.economy.houses.levels[lvl], nextCfg = GAME_CONFIG.economy.houses.levels[lvl + 1];
-    const isOwner = h.owner === p.user, isBurning = (state.burningHouses[t.id] || 0) > serverNow();
+    const p = state.player;
+    const rawH = state.houses[t.id] || { owner: null, progress: t.kind === "built_house" ? 100 : 0, level: 1, vault: { money: 0, items: {} }, turretEnabled: true, guests: [], invitedGuests: [] };
+    const lvl = Math.max(1, Math.min(3, Number(rawH.level || 1)));
+    const tier = getHouseTier(lvl);
+    const nextTier = lvl < 3 ? getHouseTier(lvl + 1) : null;
+    const h = {
+      ...rawH,
+      level: lvl,
+      hp: Math.min(tier.maxHp, Number(rawH.hp ?? tier.maxHp)),
+      vault: { money: Math.min(tier.vaultMax, Number(rawH.vault?.money || 0)), items: rawH.vault?.items || {} },
+      turretEnabled: rawH.turretEnabled !== false,
+      guests: Array.isArray(rawH.guests) ? rawH.guests : [],
+      invitedGuests: Array.isArray(rawH.invitedGuests) ? rawH.invitedGuests : []
+    };
+    const isOwner = h.owner === p.user;
+    const isInvited = h.invitedGuests.includes(cleanUser(p.user));
+    const isGuest = h.guests.includes(cleanUser(p.user));
+    const isBurning = (state.burningHouses[t.id] || 0) > serverNow();
     const btns = [];
+
     if (!h.owner) btns.push(`<button onclick="Game.buyHouse('${t.id}',${t.price || 150000})">🏠 Comprar (${fmtCOP(t.price || 150000)})</button>`);
     if (isOwner && (h.progress || 0) < 100) btns.push(`<button onclick="Game.buildHouseStep('${t.id}')">🧱 Construir (+25%)</button>`);
-    if (isOwner && (h.progress || 0) >= 100) btns.push(`<button onclick="Game.claimHouseRent('${t.id}',${cfg.rent || 12000})">💵 Cobrar alquiler (${fmtCOP(cfg.rent || 12000)})</button>`);
-    if (isOwner && nextCfg) btns.push(`<button onclick="Game.upgradeHouse('${t.id}')">⬆️ Subir a Nv.${lvl + 1} (${fmtCOP(nextCfg.upgradeCost)})</button>`);
+    if (isOwner && (h.progress || 0) >= 100) btns.push(`<button onclick="Game.claimHouseRent('${t.id}',${tier.rent})">💵 Cobrar alquiler (${fmtCOP(tier.rent)})</button>`);
+    if (isOwner && nextTier) btns.push(`<button onclick="Game.upgradeHouse('${t.id}')">⬆️ Subir a Nv.${lvl + 1} (${fmtCOP(nextTier.upgradeCost)})</button>`);
+    if (isOwner || isInvited || isGuest) {
+      btns.push(`<button onclick="Game.sleepInHouse('${t.id}')">😴 Dormir en casa (${(isOwner || tier.freeGuests > 0) ? "Gratis" : "$15.000"})</button>`);
+    }
+    if (isOwner && lvl >= 3) {
+      btns.push(`<button onclick="Game.toggleHouseTurret('${t.id}')">🛡️ Torreta: ${h.turretEnabled ? "ENCENDIDA (Apagar)" : "APAGADA (Encender)"}</button>`);
+    }
     if (isOwner) {
-      btns.push(`<button onclick="Game.depositVault('${t.id}',25000)">🔒 Guardar $25.000 en bóveda</button>`);
-      btns.push(`<button onclick="Game.withdrawVault('${t.id}',25000)">🔓 Retirar $25.000 de bóveda</button>`);
+      const maxWithdraw = Math.min(h.vault.money, tier.vaultMax);
+      const maxDeposit = Math.min(p.money, Math.max(0, tier.vaultMax - h.vault.money));
+      btns.push(`
+        <div class="vault-slider-box">
+          <div class="vault-slider-labels"><span>🔓 Retirar</span><strong id="vault-slider-readout">$0</strong><span>🔒 Guardar</span></div>
+          <input id="vault-zero-slider" type="range" min="${-maxWithdraw}" max="${maxDeposit}" step="1000" value="0" oninput="Game.updateVaultSliderLabel()" />
+          <button onclick="Game.applyVaultSlider('${t.id}')">Aplicar movimiento de bóveda</button>
+        </div>
+      `);
+      btns.push(`
+        <input id="house-guest-input" type="text" maxlength="24" placeholder="Usuario invitado/huésped..." />
+        <button onclick="Game.inviteHouseGuest('${t.id}')">✉️ Invitar jugador</button>
+        <button onclick="Game.revokeHouseGuest('${t.id}')">🚫 Revocar invitación</button>
+        <button onclick="Game.kickHouseGuest('${t.id}')">🚪 Expulsar huésped</button>
+      `);
     }
     if (!isOwner && h.owner) {
       if ((p.bag.antorcha || 0) > 0) btns.push(`<button onclick="Game.burnHouse('${t.id}')">🔥 Incendiar casa (Antorcha)</button>`);
       if ((p.bag.explosivo || 0) > 0) btns.push(`<button onclick="Game.raidHouse('${t.id}')">💣 Asaltar bóveda (Explosivo)</button>`);
     }
     if (isBurning && ((p.bag.baldeAgua || 0) > 0 || (p.bag.balde || 0) > 0)) btns.push(`<button onclick="Game.extinguishHouse('${t.id}')">🪣 Apagar incendio (Balde)</button>`);
-    this.openModal(`${t.label} · Nv.${lvl} (${cfg.name})`, `<div class="modal-list"><small>Dueño: ${h.owner ? "@" + escapeHTML(h.owner) : "Disponible"} · HP: ${h.hp ?? cfg.maxHp}/${cfg.maxHp} · Bóveda: ${fmtCOP(h.vault?.money || 0)}${lvl >= 3 ? " · 🛡️ Torreta ACTIVA" : ""}</small>${btns.join("")}</div>`);
+
+    const guestInfo = `Invitados: ${h.invitedGuests.length ? h.invitedGuests.map(u => "@" + escapeHTML(u)).join(", ") : "ninguno"} · Huéspedes: ${h.guests.length}/${tier.freeGuests}`;
+    this.openModal(`${t.label} · Nv.${lvl} (${tier.name})`, `<div class="modal-list"><small>Dueño: ${h.owner ? "@" + escapeHTML(h.owner) : "Disponible"} · HP: ${h.hp}/${tier.maxHp} · Bóveda: ${fmtCOP(h.vault.money)}/${fmtCOP(tier.vaultMax)}${lvl >= 3 ? ` · 🛡️ Torreta ${h.turretEnabled ? "ON" : "OFF"}` : ""}</small><small>${guestInfo}</small>${btns.join("")}</div>`);
+  },
+  updateVaultSliderLabel() {
+    const el = document.getElementById("vault-zero-slider");
+    const out = document.getElementById("vault-slider-readout");
+    if (!el || !out) return;
+    const val = Number(el.value || 0);
+    if (val < 0) out.textContent = `🔓 Retirar ${fmtCOP(Math.abs(val))}`;
+    else if (val > 0) out.textContent = `🔒 Guardar ${fmtCOP(val)}`;
+    else out.textContent = "Centro (0)";
+  },
+  applyVaultSlider(id) {
+    const el = document.getElementById("vault-zero-slider");
+    if (!el) return;
+    const val = Math.round(Number(el.value || 0));
+    if (val === 0) return showToast("Mueve el slider a la izquierda para retirar o a la derecha para guardar.");
+    if (val > 0) this.depositVault(id, val);
+    else this.withdrawVault(id, Math.abs(val));
+  },
+  sleepInHouse(id) {
+    const p = state.player, h = state.houses[id];
+    if (!h || !h.owner) return;
+    const tier = getHouseTier(h.level || 1);
+    const isOwner = h.owner === p.user;
+    if (!isOwner && tier.freeGuests <= 0) {
+      if (p.money < 15000) return showToast("Necesitas $15.000 para descansar aquí.");
+      p.money -= 15000;
+    }
+    this.closeModal();
+    this.startTimedAction("work", "Durmiendo en casa...", 3000, () => {
+      p.sleep = 100; p.energy = 100; p.hp = Math.min(getMaxHP(), p.hp + 25);
+      showToast("😴 Dormiste en casa (sueño y energía al 100%).");
+    });
+  },
+  toggleHouseTurret(id) {
+    const h = state.houses[id];
+    if (!h || h.owner !== state.player.user || (h.level || 1) < 3) return;
+    h.turretEnabled = h.turretEnabled === false ? true : false;
+    NetSync.saveHouse(id, h);
+    this.saveProfile();
+    showToast(h.turretEnabled ? "🛡️ Torreta de casa encendida." : "🛡️ Torreta de casa apagada.");
+    this.closeModal();
+  },
+  inviteHouseGuest(id) {
+    const u = cleanUser(document.getElementById("house-guest-input")?.value || "");
+    const h = state.houses[id];
+    if (!u || !h || h.owner !== state.player.user) return showToast("Escribe un usuario válido.");
+    h.invitedGuests = Array.from(new Set([...(h.invitedGuests || []), u]));
+    h.guests = Array.from(new Set([...(h.guests || []), u]));
+    NetSync.saveHouse(id, h);
+    showToast(`✉️ Invitaste a @${u} a tu casa.`);
+    this.closeModal();
+  },
+  revokeHouseGuest(id) {
+    const u = cleanUser(document.getElementById("house-guest-input")?.value || "");
+    const h = state.houses[id];
+    if (!u || !h || h.owner !== state.player.user) return showToast("Escribe un usuario válido.");
+    h.invitedGuests = (h.invitedGuests || []).filter(x => x !== u);
+    NetSync.saveHouse(id, h);
+    showToast(`🚫 Revocaste la invitación de @${u}.`);
+    this.closeModal();
+  },
+  kickHouseGuest(id) {
+    const u = cleanUser(document.getElementById("house-guest-input")?.value || "");
+    const h = state.houses[id];
+    if (!u || !h || h.owner !== state.player.user) return showToast("Escribe un usuario válido.");
+    h.guests = (h.guests || []).filter(x => x !== u);
+    h.invitedGuests = (h.invitedGuests || []).filter(x => x !== u);
+    NetSync.saveHouse(id, h);
+    showToast(`🚪 Expulsaste a @${u} de tu casa.`);
+    this.closeModal();
   },
   claimHouseRent(id, rent) {
     if (serverNow() - (state.lastRentClaimAt || 0) < 90000) return showToast("Aún no vence el ciclo de alquiler.");
@@ -1657,8 +1826,8 @@ const Game = {
   buyHouse(id, price) {
     const p = state.player; if (p.money < price) return showToast("Dinero insuficiente.");
     p.money -= price;
-    const h = state.houses[id] || { progress: 0, level: 1, vault: { money: 0, items: {} } };
-    h.owner = p.user; h.level = h.level || 1; h.hp = GAME_CONFIG.economy.houses.levels[h.level].maxHp;
+    const h = state.houses[id] || { progress: 0, level: 1, vault: { money: 0, items: {} }, turretEnabled: true, guests: [], invitedGuests: [] };
+    h.owner = p.user; h.level = h.level || 1; h.hp = getHouseTier(h.level).maxHp;
     NetSync.saveHouse(id, h); this.gainXP(25); this.saveProfile(); this.updateHUD(); showToast("🏠 ¡Propiedad adquirida!"); this.closeModal();
   },
   buildHouseStep(id) {
@@ -1668,15 +1837,20 @@ const Game = {
   },
   upgradeHouse(id) {
     const p = state.player, h = state.houses[id]; if (!h || h.owner !== p.user) return;
-    const curLvl = h.level || 1, nextCfg = GAME_CONFIG.economy.houses.levels[curLvl + 1];
-    if (!nextCfg || p.money < nextCfg.upgradeCost) return showToast("Dinero insuficiente.");
-    p.money -= nextCfg.upgradeCost; h.level = curLvl + 1; h.hp = nextCfg.maxHp; h.progress = 100;
+    const curLvl = h.level || 1, nextTier = curLvl < 3 ? getHouseTier(curLvl + 1) : null;
+    if (!nextTier || p.money < nextTier.upgradeCost) return showToast("Dinero insuficiente.");
+    p.money -= nextTier.upgradeCost; h.level = curLvl + 1; h.hp = nextTier.maxHp; h.progress = 100; h.turretEnabled = true;
     NetSync.saveHouse(id, h); this.gainXP(35); this.saveProfile(); this.updateHUD(); showToast(`🏰 ¡Casa mejorada a Nv.${h.level}!`); this.closeModal();
   },
   depositVault(id, amt) {
     const p = state.player, h = state.houses[id]; if (!h || h.owner !== p.user || p.money < amt) return showToast("Dinero insuficiente.");
-    p.money -= amt; h.vault = h.vault || { money: 0, items: {} }; h.vault.money += amt;
-    NetSync.saveHouse(id, h); this.saveProfile(); this.updateHUD(); showToast("🔒 Dinero guardado en bóveda."); this.closeModal();
+    const tier = getHouseTier(h.level || 1);
+    h.vault = h.vault || { money: 0, items: {} };
+    const room = Math.max(0, tier.vaultMax - (h.vault.money || 0));
+    const add = Math.min(amt, room);
+    if (add <= 0) return showToast(`La bóveda está llena (tope ${fmtCOP(tier.vaultMax)}).`);
+    p.money -= add; h.vault.money = (h.vault.money || 0) + add;
+    NetSync.saveHouse(id, h); this.saveProfile(); this.updateHUD(); showToast(`🔒 Guardaste ${fmtCOP(add)} en bóveda.`); this.closeModal();
   },
   withdrawVault(id, amt) {
     const p = state.player, h = state.houses[id]; if (!h || h.owner !== p.user) return;
@@ -1687,8 +1861,8 @@ const Game = {
   burnHouse(id) {
     const p = state.player, h = state.houses[id]; if (!h || !h.owner || (p.bag.antorcha || 0) <= 0) return;
     p.bag.antorcha--; state.burningHouses[id] = serverNow() + GAME_CONFIG.economy.houses.burnDurationMs;
-    const cfg = GAME_CONFIG.economy.houses.levels[h.level || 1];
-    h.hp = Math.max(0, (h.hp ?? cfg.maxHp) - Math.round(140 * (1 - cfg.defense)));
+    const tier = getHouseTier(h.level || 1);
+    h.hp = Math.max(0, (h.hp ?? tier.maxHp) - Math.round(140 * (1 - tier.defense)));
     NetSync.saveHouse(id, h); if (!state.war.active) this.setWanted();
     NetSync.publishPost({ author: "Sistema", faction: "libre", type: "alert", scope: "global", text: `🔥 ¡Incendio reportado en casa de @${h.owner}!` });
     this.saveProfile(); this.updateHUD(); showToast("🔥 ¡Casa incendiada!"); this.closeModal();
@@ -1696,8 +1870,8 @@ const Game = {
   raidHouse(id) {
     const p = state.player, h = state.houses[id]; if (!h || !h.owner || (p.bag.explosivo || 0) <= 0) return;
     p.bag.explosivo--;
-    const cfg = GAME_CONFIG.economy.houses.levels[h.level || 1];
-    h.hp = Math.max(0, (h.hp ?? cfg.maxHp) - Math.round(280 * (1 - cfg.defense)));
+    const tier = getHouseTier(h.level || 1);
+    h.hp = Math.max(0, (h.hp ?? tier.maxHp) - Math.round(280 * (1 - tier.defense)));
     const loot = Math.min(45000, Math.round((h.vault?.money || 0) * 0.35));
     if (loot > 0) { h.vault.money -= loot; p.money += loot; }
     NetSync.saveHouse(id, h); if (!state.war.active) this.setWanted();
@@ -1894,7 +2068,10 @@ const Game = {
     document.getElementById("bar-hunger").style.width = p.hunger + "%";
     document.getElementById("bar-thirst").style.width = p.thirst + "%";
     document.getElementById("bar-energy").style.width = p.energy + "%";
-    document.getElementById("bar-sleep").style.width = (p.sleep ?? 100) + "%";
+    const sleepEl = document.getElementById("bar-sleep");
+    const sleepVal = Math.max(0, Math.min(100, Number(p.sleep ?? 100)));
+    sleepEl.style.width = sleepVal + "%";
+    sleepEl.classList.toggle("low-sleep", sleepVal < 15);
     const gpsEl = document.getElementById("hud-gps-guide");
     if (state.gpsTarget) {
       const dist = Math.round(Math.hypot(state.gpsTarget.x - p.x, state.gpsTarget.z - p.z));
@@ -2179,7 +2356,7 @@ const PhoneUI = {
     } else if (this.tab === "bank") {
       el.innerHTML = `<div class="stat-box">Efectivo: <strong>${fmtCOP(p.money)}</strong> · Fondos ${p.faction.toUpperCase()}: <strong>${fmtCOP(state.govFunds[p.faction] || 0)}</strong></div><input id="tr-to" type="text" placeholder="Usuario destino (ej. miguel_zules)" /><input id="tr-amt" type="number" min="1000" step="1000" placeholder="Monto COP" /><button class="btn-primary" onclick="PhoneUI.transfer()">Enviar transferencia</button>`;
     } else {
-      el.innerHTML = `<div class="stat-box"><b>${escapeHTML(p.name)}</b> (@${escapeHTML(p.user)}) · Bando: ${p.faction.toUpperCase()}<br>Nivel ${p.level} · Fuerza ${p.strength} · Poder ${p.power}<br>HP ${Math.round(p.hp)}/${getMaxHP()} · Dinero ${fmtCOP(p.money)}</div>`;
+      el.innerHTML = `<div class="stat-box"><b>${escapeHTML(p.name)}</b> (@${escapeHTML(p.user)}) · Bando: ${p.faction.toUpperCase()}<br>Nivel ${p.level} · Fuerza ${p.strength} · Poder ${p.power}<br>HP ${Math.round(p.hp)}/${getMaxHP()} · Sueño ${Math.round(p.sleep ?? 100)}% · Dinero ${fmtCOP(p.money)}</div>`;
     }
   },
   publish() {
