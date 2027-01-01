@@ -89,7 +89,20 @@ const NetSync = {
 
     this.db.ref("world/houses").on("value", snap => {
       const hMap = snap.val() || {};
-      state.houses = hMap;
+      const merged = {};
+      Object.entries(hMap).forEach(([k, v]) => {
+        if (!v) return;
+        const prev = state.houses?.[k] || {};
+        merged[k] = {
+          ...prev,
+          ...v,
+          turretEnabled: v.turretEnabled !== false,
+          guests: Array.isArray(v.guests) ? v.guests : (prev.guests || []),
+          invitedGuests: Array.isArray(v.invitedGuests) ? v.invitedGuests : (prev.invitedGuests || []),
+          vault: { money: 0, items: {}, ...(prev.vault || {}), ...(v.vault || {}) }
+        };
+      });
+      state.houses = merged;
       if (window.World3D) World3D.updateHouseVisuals();
     });
 
@@ -361,7 +374,15 @@ const NetSync = {
 
   saveHouse(houseId, houseObj) {
     if (!this.enabled || !this.db || !houseId) return;
-    this.db.ref("world/houses/" + houseId).set(houseObj).catch(() => {});
+    const normalized = {
+      ...houseObj,
+      turretEnabled: houseObj?.turretEnabled !== false,
+      guests: Array.isArray(houseObj?.guests) ? houseObj.guests : [],
+      invitedGuests: Array.isArray(houseObj?.invitedGuests) ? houseObj.invitedGuests : [],
+      vault: { money: 0, items: {}, ...(houseObj?.vault || {}) }
+    };
+    state.houses[houseId] = normalized;
+    this.db.ref("world/houses/" + houseId).set(normalized).catch(() => {});
   },
 
   addGovFunds(faction, delta) {
