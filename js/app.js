@@ -609,8 +609,7 @@ const Game = {
     });
     camZone.addEventListener("pointermove", e => {
       if (!camDrag || !camZone.hasPointerCapture(e.pointerId)) return;
-      // Reparación de doble inversión: alineado con el sentido del arrastre de cámara
-      World3D.camYawOffset += (e.clientX - lastCamX) * 0.0085;
+      World3D.camYawOffset -= (e.clientX - lastCamX) * 0.0085;
       lastCamX = e.clientX;
     });
     const stopCamDrag = () => { camDrag = false; };
@@ -817,8 +816,8 @@ const Game = {
   computeCameraRelativeMove(forward, right, camYaw) {
     const fwdX = Math.sin(camYaw);
     const fwdZ = Math.cos(camYaw);
-    const rightX = Math.cos(camYaw);
-    const rightZ = -Math.sin(camYaw);
+    const rightX = -Math.cos(camYaw);
+    const rightZ = Math.sin(camYaw);
     const dx = fwdX * forward + rightX * right;
     const dz = fwdZ * forward + rightZ * right;
     const mag = Math.hypot(dx, dz);
