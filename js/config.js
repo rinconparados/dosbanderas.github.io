@@ -28,7 +28,7 @@ const GAME_CONFIG = {
   cowLeashFollowDist: 2.0,
   cowAnchorRadius: 3.0,
   economy: {
-    shop: { pan: 5500, agua: 4000, cafe: 7500, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
+    shop: { pan: 5500, agua: 4000, botiquin: 22000, pescado: 11000, cosecha: 8500, leche: 9500 },
     hardware: { parlante: 48000, balde: 4500, cuerda: 9500, linterna: 11000, martillo: 19000, ganzua: 16000, kitReparacion: 28000, chaleco: 75000 },
     blackMarket: {
       cuchillo: 65000,
