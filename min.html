@@ -137,7 +137,7 @@
     }
     .house-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     .toast {
-      position: fixed; bottom: 18px; right: 18px; z-index: 99;
+      position: fixed; bottom: 18px; right: 18px; z-index: 200;
       background: #0f172a; border: 1px solid var(--accent); color: #fff;
       padding: 11px 16px; border-radius: 12px; font-size: 13px; font-weight: 700;
       box-shadow: 0 12px 30px rgba(0,0,0,0.5);
@@ -147,10 +147,39 @@
       background: #050a12; border: 1px solid var(--line); border-radius: 10px;
       padding: 10px; font-size: 11px; max-height: 240px; overflow: auto; color: #93c5fd;
     }
+
+    /* Pantalla de bloqueo SHA-256 */
+    .lock-overlay {
+      position: fixed; inset: 0; z-index: 150;
+      background: radial-gradient(circle at 50% 20%, rgba(250, 204, 21, 0.14), transparent 45%), #050a12;
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+    }
+    .lock-card {
+      width: 100%; max-width: 390px;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+      padding: 22px; display: flex; flex-direction: column; gap: 12px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.65);
+    }
+    .lock-card h2 { font-size: 18px; color: var(--accent); }
+    .lock-card p { font-size: 12.5px; color: var(--muted); }
+    .lock-err { font-size: 12px; color: #fca5a5; min-height: 18px; }
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <div id="lock-overlay" class="lock-overlay">
+    <form class="lock-card" onsubmit="AdminApp.unlock(event)">
+      <h2>🔐 Acceso Admin</h2>
+      <p>Ingresa la contraseña para cargar el panel de <strong>Dos Banderas</strong>. (Bloqueo visual SHA-256; para seguridad real usa Firebase Auth + Reglas).</p>
+      <input id="lock-password" type="password" placeholder="Contraseña de administrador" autocomplete="current-password" required />
+      <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); cursor:pointer;">
+        <input id="lock-remember" type="checkbox" style="width:auto;" checked /> Recordar sesión en este navegador
+      </label>
+      <div id="lock-err" class="lock-err"></div>
+      <button class="btn" type="submit">Entrar al panel</button>
+    </form>
+  </div>
+
+  <div id="app-shell" class="wrap hidden">
     <header>
       <div>
         <h1>🛡️ DOS <span>BANDERAS</span> — Admin Total</h1>
@@ -159,6 +188,7 @@
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <div id="conn-status" class="conn-pill wait">⏳ Conectando...</div>
         <button class="btn ghost" onclick="AdminApp.refreshAll()">🔄 Recargar</button>
+        <button class="btn ghost" onclick="AdminApp.lockPanel()">🔒 Bloquear</button>
       </div>
     </header>
 
@@ -337,6 +367,10 @@
       measurementId: "G-D2MME8X1L9"
     };
 
+    // SHA-256 en minúsculas de tu contraseña admin (por defecto: hash de "admin123" -> cámbialo antes de publicar)
+    const ADMIN_PASS_SHA256 = "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9";
+    const AUTH_STORAGE_KEY = "dosbanderas_admin_auth_v1";
+
     const BAG_KEYS = [
       "pan", "agua", "leche", "hueso", "botiquin", "balde", "baldeAgua",
       "cuerda", "linterna", "parlante", "pescado", "cosecha", "cuchillo",
@@ -346,12 +380,20 @@
     const HOUSE_VAULT_MAX = { 1: 100000, 2: 500000, 3: 2000000 };
     const HOUSE_HP_MAX = { 1: 350, 2: 750, 3: 1400 };
 
+    async function sha256Hex(text) {
+      const data = new TextEncoder().encode(String(text));
+      const buf = await crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
     const AdminApp = {
       db: null,
       users: {},
       onlinePlayers: {},
       houses: {},
       selectedUser: null,
+      initialized: false,
+      _ticker: null,
 
       toast(msg) {
         const el = document.getElementById("toast");
@@ -368,7 +410,84 @@
         if (detail) document.getElementById("conn-detail").textContent = detail;
       },
 
+      async checkSession() {
+        const saved = sessionStorage.getItem(AUTH_STORAGE_KEY) || localStorage.getItem(AUTH_STORAGE_KEY);
+        if (saved && saved === ADMIN_PASS_SHA256) {
+          this.showShell();
+          this.init();
+        } else {
+          document.getElementById("lock-overlay").classList.remove("hidden");
+          document.getElementById("app-shell").classList.add("hidden");
+        }
+      },
+
+      showShell() {
+        document.getElementById("lock-overlay").classList.add("hidden");
+        document.getElementById("app-shell").classList.remove("hidden");
+      },
+
+      async unlock(ev) {
+        ev.preventDefault();
+        const errEl = document.getElementById("lock-err");
+        const pass = document.getElementById("lock-password").value || "";
+        const remember = document.getElementById("lock-remember").checked;
+        errEl.textContent = "";
+
+        if (!crypto?.subtle) {
+          errEl.textContent = "Este navegador no soporta SHA-256 en este contexto (usa HTTPS o localhost).";
+          return;
+        }
+
+        const hash = await sha256Hex(pass);
+        if (hash !== ADMIN_PASS_SHA256) {
+          errEl.textContent = "Contraseña incorrecta.";
+          return;
+        }
+
+        sessionStorage.setItem(AUTH_STORAGE_KEY, hash);
+        if (remember) localStorage.setItem(AUTH_STORAGE_KEY, hash);
+        document.getElementById("lock-password").value = "";
+        this.showShell();
+        this.init();
+        this.toast("🔓 Panel desbloqueado.");
+      },
+
+      lockPanel() {
+        sessionStorage.removeItem(AUTH_STORAGE_KEY);
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+        document.getElementById("lock-overlay").classList.remove("hidden");
+        document.getElementById("app-shell").classList.add("hidden");
+        this.toast("🔒 Panel bloqueado.");
+      },
+
+      getLastSeenTs(userKey, profile) {
+        const onlineEntry = Object.values(this.onlinePlayers || {}).find(o => o?.user === userKey);
+        const candidates = [
+          onlineEntry?.ts,
+          onlineEntry?.updatedAt,
+          profile?.lastSeen,
+          profile?.updatedAt
+        ].map(Number).filter(n => Number.isFinite(n) && n > 0);
+        return candidates.length ? Math.max(...candidates) : null;
+      },
+
+      formatLastSeen(ts, isOnlineNow) {
+        if (!ts && !isOnlineNow) return "Sin registro";
+        if (isOnlineNow) return "🟢 En línea ahora";
+        const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+        if (diffSec < 45) return "🟢 En línea ahora";
+        if (diffSec < 3600) return `Hace ${Math.floor(diffSec / 60)} min`;
+        if (diffSec < 86400) return `Hace ${Math.floor(diffSec / 3600)} h`;
+        return new Date(ts).toLocaleString("es-CO", {
+          timeZone: "America/Bogota",
+          dateStyle: "short",
+          timeStyle: "short"
+        });
+      },
+
       init() {
+        if (this.initialized) return;
+        this.initialized = true;
         try {
           if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
           this.db = firebase.database();
@@ -385,6 +504,7 @@
             this.users = snap.val() || {};
             this.renderUserList();
             if (this.selectedUser && this.users[this.selectedUser]) {
+              this.updateSelectedHeaderSeen();
               this.renderRawJson();
             }
           }, err => {
@@ -394,6 +514,7 @@
           this.db.ref("world/players").on("value", snap => {
             this.onlinePlayers = snap.val() || {};
             this.renderUserList();
+            if (this.selectedUser) this.updateSelectedHeaderSeen();
           });
 
           this.db.ref("world/houses").on("value", snap => {
@@ -408,6 +529,13 @@
             document.getElementById("gov-orden").value = st.govFunds?.orden ?? 0;
             document.getElementById("war-active").value = String(!!st.war?.active);
           });
+
+          clearInterval(this._ticker);
+          this._ticker = setInterval(() => {
+            if (document.getElementById("app-shell").classList.contains("hidden")) return;
+            this.renderUserList();
+            if (this.selectedUser) this.updateSelectedHeaderSeen();
+          }, 15000);
         } catch (err) {
           this.setConn("err", "❌ Error al iniciar", err.message);
         }
@@ -431,17 +559,33 @@
         list.innerHTML = keys.map(u => {
           const p = this.users[u]?.profile || {};
           const active = u === this.selectedUser ? "active" : "";
-          const isOn = onlineUsers.has(u) ? "🟢 Online" : "⚫ Offline";
+          const isOn = onlineUsers.has(u);
+          const seenTs = this.getLastSeenTs(u, p);
+          const seenLabel = this.formatLastSeen(seenTs, isOn);
           return `
             <button class="user-item ${active}" onclick="AdminApp.selectUser('${u}')">
               <div>
                 <strong>@${u}</strong>
-                <small>${p.name || u} · Nv.${p.level || 1} · $${Number(p.money || 0).toLocaleString("es-CO")} · ${isOn}</small>
+                <small>${p.name || u} · Nv.${p.level || 1} · $${Number(p.money || 0).toLocaleString("es-CO")}</small>
+                <small>${seenLabel}</small>
               </div>
               <span class="tag ${p.faction || "pueblo"}">${p.faction || "pueblo"}</span>
             </button>
           `;
         }).join("") || `<small style="color:var(--muted);">Sin resultados.</small>`;
+      },
+
+      updateSelectedHeaderSeen() {
+        const u = this.selectedUser;
+        if (!u) return;
+        const p = this.users[u]?.profile || {};
+        const isOn = Object.values(this.onlinePlayers || {}).some(o => o?.user === u);
+        const seenTs = this.getLastSeenTs(u, p);
+        const rel = this.formatLastSeen(seenTs, isOn);
+        const exact = seenTs
+          ? new Date(seenTs).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "medium", timeStyle: "medium" })
+          : "Sin registro";
+        document.getElementById("ed-online").textContent = `Estado: ${rel} · Último registro: ${exact}`;
       },
 
       selectUser(u) {
@@ -455,7 +599,7 @@
         document.getElementById("empty-state").classList.add("hidden");
         document.getElementById("editor-content").classList.remove("hidden");
         document.getElementById("ed-title").textContent = `@${u}`;
-        document.getElementById("ed-online").textContent = `Última actividad: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString("es-CO") : "N/A"}`;
+        this.updateSelectedHeaderSeen();
 
         document.getElementById("f-name").value = p.name || u;
         document.getElementById("f-faction").value = p.faction || "pueblo";
@@ -732,7 +876,7 @@
       }
     };
 
-    window.addEventListener("DOMContentLoaded", () => AdminApp.init());
+    window.addEventListener("DOMContentLoaded", () => AdminApp.checkSession());
   </script>
 </body>
 </html>
