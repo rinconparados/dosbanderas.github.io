@@ -732,6 +732,10 @@ window.World3D = {
     this.scene.add(g); this.eventCrateMesh = g;
   },
 
+  setEventCrate(x, z) {
+    this.spawnEventCrate(x, z);
+  },
+
   clearEventCrate() {
     if (this.eventCrateMesh) { this.scene.remove(this.eventCrateMesh); this.eventCrateMesh = null; }
   },
@@ -1172,6 +1176,23 @@ window.World3D = {
         delete map[id];
       }
     });
+  },
+
+  removeOtherPlayer(id) {
+    if (!id) return;
+    [this.otherMeshes, this.otherDogMeshes, this.otherTankMeshes, this.otherCarMeshes].forEach(map => {
+      if (map[id]) {
+        this.scene.remove(map[id]);
+        delete map[id];
+      }
+    });
+    delete this.otherTargets[id];
+    delete state.otherAttackUntil[id];
+  },
+
+  updateOtherPlayer(id, p) {
+    if (!id || !p || !this.scene) return;
+    this.syncOtherPlayers({ ...(state.otherPlayers || {}), [id]: p });
   },
 
   syncOtherPlayers(data) {
