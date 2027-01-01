@@ -1,4 +1,20 @@
 /* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA 24H, NPCs DEFENSORES, TAXIS REALES, TELÉFONO, BOLSA Y GPS */
+const ALLOWED_BAG_KEYS = [
+  "pan", "agua", "botiquin", "pescado", "cosecha", "leche",
+  "balde", "baldeAgua", "cuerda", "linterna", "parlante",
+  "cuchillo", "pistola", "municionPesada", "antorcha", "explosivo",
+  "chaleco", "kitReparacion", "hueso"
+];
+
+function sanitizeBag(rawBag) {
+  const clean = {};
+  ALLOWED_BAG_KEYS.forEach(k => {
+    const val = Math.max(0, Math.floor(Number(rawBag?.[k] || 0)));
+    clean[k] = val;
+  });
+  return clean;
+}
+
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
   switchTab(m) {
@@ -59,9 +75,9 @@ const AuthUI = {
         const name = (document.getElementById("auth-name").value || u).trim().slice(0, 24);
         const profile = {
           user: u, name, gender: this.gender, faction: this.faction,
-          verified: false, isPolice: false, hp: 100, hunger: 100, thirst: 100, energy: 100, sleep: 100,
+          verified: false, isPolice: false, hp: 100, armor: 0, hunger: 100, thirst: 100, energy: 100, sleep: 100,
           strength: 10, level: 1, xp: 0, power: 0, money: 25000,
-          bag: { pan: 2, agua: 2, jugo: 0, galletas: 0, cafe: 0, leche: 0, hueso: 1, botiquin: 1, ganzua: 1, balde: 0, baldeAgua: 0, cuerda: 0, linterna: 0, martillo: 0, clavos: 0, parlante: 0, pescado: 0, cosecha: 0, cuchillo: 0, pistola: 0, municionPesada: 0, antorcha: 0, explosivo: 0 },
+          bag: sanitizeBag({ pan: 2, agua: 2, hueso: 1, botiquin: 1 }),
           vault: { money: 0, items: {} },
           hasDog: false, equippedWeapon: null, rodUses: 0, ownedCar: null, garagedCar: null, stolenCar: null, ownedTank: null, inTank: false,
           children: [], contacts: [], wantedUntil: 0, hiddenUntil: 0,
@@ -533,9 +549,26 @@ const Game = {
     state.floatingTexts.push({ x, y, z, text, cls, life: 1.05, maxLife: 1.05 });
   },
 
+  applyDamageWithArmor(rawDmg) {
+    const p = state.player;
+    const dmg = Math.max(1, Number(rawDmg || 0));
+    const armor = Math.max(0, Math.min(100, Number(p.armor || 0)));
+    if (armor > 0) {
+      const absorbed = dmg * 0.5;
+      const armorSpent = Math.min(armor, Math.ceil(absorbed));
+      p.armor = Math.max(0, armor - armorSpent);
+      const hpDmg = Math.max(1, Math.round(dmg - absorbed));
+      p.hp = Math.max(0, p.hp - hpDmg);
+      return hpDmg;
+    }
+    p.hp = Math.max(0, p.hp - Math.round(dmg));
+    return Math.round(dmg);
+  },
+
   start(profile) {
     Object.assign(state.player, profile);
-    state.player.bag = { ...state.player.bag, ...(profile.bag || {}) };
+    state.player.bag = sanitizeBag(profile.bag);
+    state.player.armor = Math.max(0, Math.min(100, Number(profile.armor ?? 0)));
     state.player.vault = { money: 0, items: {}, ...(profile.vault || {}) };
     state.player.hp = Math.min(getMaxHP(), state.player.hp || 100);
     state.player.sleep = Math.max(0, Math.min(100, Number(profile.sleep ?? 100)));
@@ -568,6 +601,7 @@ const Game = {
     this.updateVehicleButtons();
     this.updateHUD();
     NetSync.ensureHostClaim();
+    this.saveProfile();
     NetSync.updateMyPosition(state.player.x, state.player.z, state.player.rotY, true);
     showToast(`Bienvenido, ${state.player.name}.`);
     this.lastTime = performance.now();
@@ -693,15 +727,39 @@ const Game = {
       if (p.hp >= getMaxHP()) return showToast("Ya tienes la vida al máximo.");
       return this.applyConsume(key, { hp: 60, msg: "🩺 Usaste botiquín (+60 HP)." });
     }
+    if (key === "chaleco") {
+      if ((p.armor || 0) >= 100) return showToast("Ya tienes el chaleco al 100%.");
+      p.bag.chaleco--;
+      p.armor = 100;
+      this.saveProfile();
+      this.updateHUD();
+      return showToast("🦺 Chaleco antibalas equipado (Escudo 100 · absorbe 50% del daño).");
+    }
+    if (key === "kitReparacion") {
+      const myHouseId = getMyOwnedHouseId();
+      const h = myHouseId ? state.houses[myHouseId] : null;
+      const tier = h ? getHouseTier(h.level || 1) : null;
+      if (h && (h.hp ?? tier.maxHp) < tier.maxHp) {
+        p.bag.kitReparacion--;
+        delete state.burningHouses[myHouseId];
+        h.hp = Math.min(tier.maxHp, (h.hp ?? tier.maxHp) + 320);
+        NetSync.saveHouse(myHouseId, h);
+        World3D.updateHouseVisuals();
+        this.saveProfile();
+        return showToast(`🔧 Reparaste tu casa (+320 HP · ${h.hp}/${tier.maxHp}).`);
+      }
+      if (p.ownedCar || p.stolenCar || p.ownedTank) {
+        p.bag.kitReparacion--;
+        this.saveProfile();
+        return showToast("🔧 Vehículo revisado y restaurado.");
+      }
+      return showToast("Tu casa y vehículos ya están en buen estado.");
+    }
     if (key === "pan") return this.applyConsume(key, { hunger: 30, msg: "🥖 Comiste pan (+30 hambre)." });
     if (key === "agua") return this.applyConsume(key, { thirst: 35, msg: "💧 Bebiste agua (+35 sed)." });
     if (key === "baldeAgua") {
       p.bag.balde = (p.bag.balde || 0) + 1;
       return this.applyConsume(key, { thirst: 40, hp: 10, msg: "🪣 Bebiste agua del balde (+40 sed, balde vacío recuperado)." });
-    }
-    if (key === "cafe") {
-      state.energyBoostUntil = serverNow() + GAME_CONFIG.economy.energyDrink.boostDurationMs;
-      return this.applyConsume(key, { energy: 45, thirst: 15, msg: "☕ Bebiste café (+45 energía y velocidad)." });
     }
     if (key === "leche") return this.applyConsume(key, { hunger: 15, thirst: 25, hp: 15, msg: "🥛 Bebiste leche (+15 HP, +25 sed)." });
     if (key === "pescado") return this.applyConsume(key, { hunger: 40, hp: 10, msg: "🐟 Comiste pescado (+40 hambre, +10 HP)." });
@@ -990,10 +1048,10 @@ const Game = {
             state.houseCounterCd = state.houseCounterCd || {};
             state.houseCounterCd[bld.id] = now;
             const cDmg = p.inTank ? Math.max(5, Math.round(tier.counterDmg * 0.25)) : tier.counterDmg;
-            p.hp = Math.max(0, p.hp - cDmg);
+            const applied = this.applyDamageWithArmor(cDmg);
             state.shakeTime = Math.max(state.shakeTime, 0.2);
             SoundFX.shot(0.8);
-            this.spawnFloatingText(p.x, 3.2, p.z, `-${cDmg}`, "dmg");
+            this.spawnFloatingText(p.x, 3.2, p.z, `-${applied}`, "dmg");
             if (p.hp <= 0) this.triggerDeath("hospital");
           }
         }
@@ -1059,8 +1117,8 @@ const Game = {
 
     const isNight = state.dayTime < 0.22 || state.dayTime > 0.78;
     const periodKey = isNight ? "night" : "day";
-    if (periodKey !== state.lastPeriodKey) {
-      state.lastPeriodKey = periodKey;
+    if (periodKey !== this.lastPeriodKey) {
+      this.lastPeriodKey = periodKey;
       state.isRaining = Math.random() < (isNight ? 0.35 : 0.22);
     }
     const lightingKey = `${periodKey}:${state.isRaining}`;
@@ -1087,7 +1145,6 @@ const Game = {
     if (World3D.waterMesh) World3D.waterMesh.position.y = -0.35 + Math.sin(now * 0.002) * 0.08;
     p.hunger = Math.max(0, p.hunger - dt * 0.09);
     p.thirst = Math.max(0, p.thirst - dt * 0.13);
-    // Sueño de 24 horas-juego con caída acelerada bajo el 15%
     const baseSleepDrain = dt * (24 / Math.max(60, (GAME_CONFIG.dayLengthSec || 360) * 12));
     const sleepDrain = (p.sleep ?? 100) < 15 ? baseSleepDrain * 2.4 : baseSleepDrain;
     p.sleep = Math.max(0, (p.sleep ?? 100) - sleepDrain);
@@ -1204,8 +1261,8 @@ const Game = {
             SoundFX.shot(SoundFX.volForDist(dist, 50));
             if (target.isLocal) {
               const dmg = p.inTank ? 3 : 13;
-              p.hp = Math.max(0, p.hp - dmg);
-              this.spawnFloatingText(p.x, 3.2, p.z, `-${dmg}`, "dmg");
+              const applied = this.applyDamageWithArmor(dmg);
+              this.spawnFloatingText(p.x, 3.2, p.z, `-${applied}`, "dmg");
               if (p.hp <= 0) this.triggerDeath("jail");
             } else {
               NetSync.sendCombatHit(target.user, target.inTank ? 3 : 13, "policía", true);
@@ -1264,7 +1321,7 @@ const Game = {
         const dx = p.x - b.mesh.position.x, dz = p.z - b.mesh.position.z, dist = Math.hypot(dx, dz) || 1;
         if (now < b.angryUntil && dist < 24 && !isHidden) {
           b.mesh.position.x += (dx / dist) * 9.5 * dt; b.mesh.position.z += (dz / dist) * 9.5 * dt; b.mesh.rotation.y = Math.atan2(dx, dz);
-          if (dist < 3.2 && b.hitCd <= 0) { b.hitCd = 1.1; p.hp = Math.max(0, p.hp - (p.inTank ? 3 : 16)); state.shakeTime = 0.25; SoundFX.hit(1); if (p.hp <= 0) this.triggerDeath("hospital"); }
+          if (dist < 3.2 && b.hitCd <= 0) { b.hitCd = 1.1; this.applyDamageWithArmor(p.inTank ? 3 : 16); state.shakeTime = 0.25; SoundFX.hit(1); if (p.hp <= 0) this.triggerDeath("hospital"); }
         }
         b.hitCd = Math.max(0, b.hitCd - dt);
       });
@@ -1334,7 +1391,7 @@ const Game = {
             state.armyHitCd = 1.25;
             World3D.spawnTracer(a.mesh.position.x, a.mesh.position.z, a.mesh.rotation.y, false);
             SoundFX.shot(SoundFX.volForDist(dist, 50));
-            p.hp = Math.max(0, p.hp - (p.inTank ? 3 : 12));
+            this.applyDamageWithArmor(p.inTank ? 3 : 12);
             state.shakeTime = 0.14;
             if (p.hp <= 0) this.triggerDeath("hospital");
           }
@@ -1643,15 +1700,15 @@ const Game = {
 
   openShopModal() {
     const pr = GAME_CONFIG.economy.shop;
-    this.openModal("Tienda", `<div class="modal-list"><button onclick="Game.buyItem('pan',${pr.pan},25,0)">🥖 Pan (${fmtCOP(pr.pan)})</button><button onclick="Game.buyItem('agua',${pr.agua},0,30)">💧 Agua (${fmtCOP(pr.agua)})</button><button onclick="Game.buyItem('cafe',${pr.cafe},10,20)">☕ Café (${fmtCOP(pr.cafe)})</button><button onclick="Game.buyItem('botiquin',${pr.botiquin},0,0)">🩺 Botiquín (${fmtCOP(pr.botiquin)})</button><button onclick="Game.sellBag('pescado',${pr.pescado})">🐟 Vender Pescado (${fmtCOP(pr.pescado)} c/u)</button><button onclick="Game.sellBag('cosecha',${pr.cosecha})">🌾 Vender Cosecha (${fmtCOP(pr.cosecha)} c/u)</button><button onclick="Game.sellBag('leche',${pr.leche})">🥛 Vender Leche (${fmtCOP(pr.leche)} c/u)</button></div>`);
+    this.openModal("Tienda", `<div class="modal-list"><button onclick="Game.buyItem('pan',${pr.pan},30,0)">🥖 Pan (${fmtCOP(pr.pan)} · +30 hambre)</button><button onclick="Game.buyItem('agua',${pr.agua},0,35)">💧 Agua (${fmtCOP(pr.agua)} · +35 sed)</button><button onclick="Game.buyItem('botiquin',${pr.botiquin},0,0)">🩺 Botiquín (${fmtCOP(pr.botiquin)} · +60 HP)</button><button onclick="Game.sellBag('pescado',${pr.pescado})">🐟 Vender Pescado (${fmtCOP(pr.pescado)} c/u)</button><button onclick="Game.sellBag('cosecha',${pr.cosecha})">🌾 Vender Cosecha (${fmtCOP(pr.cosecha)} c/u)</button><button onclick="Game.sellBag('leche',${pr.leche})">🥛 Vender Leche (${fmtCOP(pr.leche)} c/u)</button></div>`);
   },
   openHardwareModal() {
     const pr = GAME_CONFIG.economy.hardware;
-    this.openModal("Ferretería", `<div class="modal-list"><button onclick="Game.buyItem('parlante',${pr.parlante},0,0)">🔊 Parlante Bluetooth (${fmtCOP(pr.parlante)})</button><button onclick="Game.buyItem('balde',${pr.balde},0,0)">🪣 Balde vacío (${fmtCOP(pr.balde)})</button><button onclick="Game.buyItem('cuerda',${pr.cuerda},0,0)">🪢 Cuerda (${fmtCOP(pr.cuerda)})</button><button onclick="Game.buyItem('linterna',${pr.linterna},0,0)">🔦 Linterna (${fmtCOP(pr.linterna)})</button><button onclick="Game.buyItem('martillo',${pr.martillo},0,0)">🔨 Martillo (${fmtCOP(pr.martillo)})</button><button onclick="Game.buyItem('ganzua',${pr.ganzua},0,0)">🗝️ Ganzúa (${fmtCOP(pr.ganzua)})</button></div>`);
+    this.openModal("Ferretería", `<div class="modal-list"><button onclick="Game.buyItem('balde',${pr.balde},0,0)">🪣 Balde vacío (${fmtCOP(pr.balde)})</button><button onclick="Game.buyItem('cuerda',${pr.cuerda},0,0)">🪢 Cuerda manila (${fmtCOP(pr.cuerda)})</button><button onclick="Game.buyItem('linterna',${pr.linterna},0,0)">🔦 Linterna (${fmtCOP(pr.linterna)})</button><button onclick="Game.buyItem('parlante',${pr.parlante},0,0)">🔊 Parlante radio (${fmtCOP(pr.parlante)})</button><button onclick="Game.buyItem('kitReparacion',${pr.kitReparacion},0,0)">🔧 Kit de reparación (${fmtCOP(pr.kitReparacion)})</button><button onclick="Game.buyItem('chaleco',${pr.chaleco},0,0)">🦺 Chaleco antibalas (${fmtCOP(pr.chaleco)})</button></div>`);
   },
   openBlackMarketModal() {
     const pr = GAME_CONFIG.economy.blackMarket;
-    this.openModal("Mercado Clandestino", `<div class="modal-list"><button onclick="Game.buyItem('cuchillo',${pr.cuchillo},0,0)">🔪 Cuchillo (${fmtCOP(pr.cuchillo)})</button><button onclick="Game.buyItem('pistola',${pr.pistola},0,0)">🔫 Pistola (${fmtCOP(pr.pistola)})</button><button onclick="Game.buyItem('municionPesada',${pr.municionPesada},0,0)">📦 Munición x12 (${fmtCOP(pr.municionPesada)})</button><button onclick="Game.buyItem('antorcha',${pr.antorcha},0,0)">🔥 Antorcha incendiaria (${fmtCOP(pr.antorcha)})</button><button onclick="Game.buyItem('explosivo',${pr.explosivo},0,0)">💣 Explosivo (${fmtCOP(pr.explosivo)})</button></div>`);
+    this.openModal("Mercado Clandestino", `<div class="modal-list"><button onclick="Game.buyItem('cuchillo',${pr.cuchillo},0,0)">🔪 Cuchillo (${fmtCOP(pr.cuchillo)})</button><button onclick="Game.buyItem('pistola',${pr.pistola},0,0)">🔫 Pistola (${fmtCOP(pr.pistola)})</button><button onclick="Game.buyItem('municionPesada',${pr.municionPesada},0,0)">📦 Munición x12 (${fmtCOP(pr.municionPesada)})</button><button onclick="Game.buyItem('antorcha',${pr.antorcha},0,0)">🔥 Antorcha incendiaria (${fmtCOP(pr.antorcha)})</button><button onclick="Game.buyItem('explosivo',${pr.explosivo},0,0)">💣 Explosivo (${fmtCOP(pr.explosivo)})</button><button onclick="Game.buyItem('chaleco',${pr.chaleco},0,0)">🦺 Chaleco antibalas (${fmtCOP(pr.chaleco)})</button></div>`);
   },
   openWorkshopModal() {
     const v = GAME_CONFIG.economy.vehicles;
@@ -2023,6 +2080,7 @@ const Game = {
     if (state.taxiJob?.active) TaxiSystem.cancelPlayerJob();
     if (state.inVehicle) this.exitVehicle(true);
     state.player.inTank = false;
+    state.player.armor = 0;
     const lost = Math.round(state.player.money * 0.12);
     state.player.money = Math.max(0, state.player.money - lost);
     document.getElementById("death-title").textContent = cause === "jail" ? "🚔 ARRESTADO" : "💀 FUERA DE COMBATE";
@@ -2033,7 +2091,7 @@ const Game = {
   },
   respawnAfterDown() {
     if (Date.now() < (state.respawnEndAt || 0)) return;
-    state.dead = false; state.player.hp = getMaxHP(); state.player.hunger = 80; state.player.thirst = 80; state.player.wantedUntil = 0; state.wantedCity = null;
+    state.dead = false; state.player.hp = getMaxHP(); state.player.armor = 0; state.player.hunger = 80; state.player.thirst = 80; state.player.wantedUntil = 0; state.wantedCity = null;
     state.player.x = state.player.faction === "orden" ? 36 : -36; state.player.z = 0;
     World3D.playerMesh.position.set(state.player.x, 0, state.player.z);
     document.getElementById("death-screen").classList.add("hidden");
@@ -2052,7 +2110,7 @@ const Game = {
   cycleCamera() { state.camMode = (state.camMode + 1) % 3; World3D.manualCamActive = false; World3D.camYawOffset = 0; document.getElementById("cam-label").textContent = ["N", "C", "A"][state.camMode]; },
   toggleFullscreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); else document.exitFullscreen?.().catch(() => {}); },
   openBigMap() { PhoneUI.open("gps"); },
-  saveProfile() { state.player.lastSeen = Date.now(); NetSync.saveUserProfile(state.player.user, state.player); },
+  saveProfile() { state.player.bag = sanitizeBag(state.player.bag); state.player.lastSeen = Date.now(); NetSync.saveUserProfile(state.player.user, state.player); },
 
   updateHUD() {
     const p = state.player, now = serverNow();
@@ -2349,14 +2407,22 @@ const PhoneUI = {
       const msgs = state.privateMessages.map(m => `<div class="post"><b>@${escapeHTML(m.from)}</b>: ${escapeHTML(m.text)}</div>`).join("");
       el.innerHTML = `<select id="chat-peer" onchange="NetSync.openPrivateChat(this.value)"><option value="">Selecciona jugador...</option>${peers.map(u => `<option value="${escapeHTML(u)}" ${state.activeChatPeer === u ? "selected" : ""}>@${escapeHTML(u)}</option>`).join("")}</select><div class="posts-list">${msgs}</div><input id="dm-input" type="text" maxlength="120" placeholder="Mensaje privado..." /><button class="btn-primary" onclick="PhoneUI.sendDM()">Enviar</button>`;
     } else if (this.tab === "bag") {
-      const labels = { pan: "🥖 Pan", agua: "💧 Agua", cafe: "☕ Café", leche: "🥛 Leche", pescado: "🐟 Pescado", cosecha: "🌾 Cosecha", botiquin: "🩺 Botiquín", balde: "🪣 Balde vacío", baldeAgua: "🪣 Balde con agua", cuerda: "🪢 Cuerda", linterna: "🔦 Linterna", parlante: "🔊 Parlante", cuchillo: "🔪 Cuchillo", pistola: "🔫 Pistola", municionPesada: "📦 Munición" };
+      const labels = {
+        pan: "🥖 Pan", agua: "💧 Agua", botiquin: "🩺 Botiquín",
+        pescado: "🐟 Pescado", cosecha: "🌾 Cosecha", leche: "🥛 Leche",
+        balde: "🪣 Balde vacío", baldeAgua: "🪣 Balde con agua", cuerda: "🪢 Cuerda",
+        linterna: "🔦 Linterna", parlante: "🔊 Parlante", cuchillo: "🔪 Cuchillo",
+        pistola: "🔫 Pistola", municionPesada: "📦 Munición", antorcha: "🔥 Antorcha",
+        explosivo: "💣 Explosivo", chaleco: "🦺 Chaleco antibalas", kitReparacion: "🔧 Kit reparación",
+        hueso: "🦴 Hueso"
+      };
       const radioBar = `<div class="bag-item"><div class="bag-item-info">📻 ${RADIO_STATIONS[state.radioStation].name}<small>${state.radioOn ? "Transmitiendo" : "Apagada"}</small></div><button class="bag-use-btn" onclick="Game.cycleRadioStation()">Cambiar</button></div>`;
       const rows = Object.entries(p.bag || {}).filter(([, c]) => c > 0).map(([k, c]) => `<div class="bag-item"><div class="bag-item-info">${labels[k] || k}<small>Cantidad: ${c}</small></div><button class="bag-use-btn" onclick="Game.useItem('${k}')">Usar</button></div>`).join("");
       el.innerHTML = radioBar + (rows || `<div class="stat-box">Bolsa vacía.</div>`);
     } else if (this.tab === "bank") {
       el.innerHTML = `<div class="stat-box">Efectivo: <strong>${fmtCOP(p.money)}</strong> · Fondos ${p.faction.toUpperCase()}: <strong>${fmtCOP(state.govFunds[p.faction] || 0)}</strong></div><input id="tr-to" type="text" placeholder="Usuario destino (ej. miguel_zules)" /><input id="tr-amt" type="number" min="1000" step="1000" placeholder="Monto COP" /><button class="btn-primary" onclick="PhoneUI.transfer()">Enviar transferencia</button>`;
     } else {
-      el.innerHTML = `<div class="stat-box"><b>${escapeHTML(p.name)}</b> (@${escapeHTML(p.user)}) · Bando: ${p.faction.toUpperCase()}<br>Nivel ${p.level} · Fuerza ${p.strength} · Poder ${p.power}<br>HP ${Math.round(p.hp)}/${getMaxHP()} · Sueño ${Math.round(p.sleep ?? 100)}% · Dinero ${fmtCOP(p.money)}</div>`;
+      el.innerHTML = `<div class="stat-box"><b>${escapeHTML(p.name)}</b> (@${escapeHTML(p.user)}) · Bando: ${p.faction.toUpperCase()}<br>Nivel ${p.level} · Fuerza ${p.strength} · Poder ${p.power}<br>HP ${Math.round(p.hp)}/${getMaxHP()} · Escudo ${Math.round(p.armor || 0)}/100 · Sueño ${Math.round(p.sleep ?? 100)}% · Dinero ${fmtCOP(p.money)}</div>`;
     }
   },
   publish() {
