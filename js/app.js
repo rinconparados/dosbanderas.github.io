@@ -555,8 +555,8 @@ const Game = {
   computeCameraRelativeMove(forward, right, camYaw) {
     const fwdX = Math.sin(camYaw);
     const fwdZ = Math.cos(camYaw);
-    const rightX = Math.cos(camYaw);
-    const rightZ = -Math.sin(camYaw);
+    const rightX = -Math.cos(camYaw);
+    const rightZ = Math.sin(camYaw);
     const dx = fwdX * forward + rightX * right;
     const dz = fwdZ * forward + rightZ * right;
     const mag = Math.hypot(dx, dz);
