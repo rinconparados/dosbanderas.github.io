@@ -1,4 +1,4 @@
-/* MOTOR 3D: MAPA 400x400, GOBIERNO EN CALLE DEL PUENTE, 6 ESCONDITES, LLUVIA, PARLANTE, CASAS NV 1-3 Y TANQUE */
+/* MOTOR 3D: MAPA 400x400, GOBIERNO EN CALLE DEL PUENTE, 6 ESCONDITES, LLUVIA, PARLANTE, CASAS NV 1-3, TANQUE, NPCs Y TAXIS */
 window.World3D = {
   scene: null, camera: null, renderer: null, sunLight: null, hemiLight: null,
   waterMesh: null, flagMesh: null, camYawOffset: 0, manualCamActive: false,
@@ -14,6 +14,7 @@ window.World3D = {
   fishingRodGroup: null, workSackMesh: null, knifeMesh: null, pistolMesh: null, speakerMesh: null,
   flashlight: null, flashlightTarget: null,
   eventCrateMesh: null,
+  taxiMarkerGroup: null,
 
   init() {
     if (this.renderer) return;
@@ -45,6 +46,7 @@ window.World3D = {
     this.buildHidingSpots();
     this.buildRainSystem();
     this.buildCities();
+    this.buildTaxiMarker();
     this.buildTraffic();
     this.buildPoliceCars();
     this.buildNPCs();
@@ -68,6 +70,40 @@ window.World3D = {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+  },
+
+  buildTaxiMarker() {
+    if (this.taxiMarkerGroup) return;
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.7, 32),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide, transparent: true, opacity: 0.78, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.22;
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 10.5, 10),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.24, depthWrite: false })
+    );
+    beacon.position.y = 5.25;
+    g.add(ring, beacon);
+    g.visible = false;
+    this.scene.add(g);
+    this.taxiMarkerGroup = g;
+  },
+
+  setTaxiMarker(x, z, mode = "pickup") {
+    if (!this.taxiMarkerGroup) this.buildTaxiMarker();
+    this.taxiMarkerGroup.position.set(x, 0, z);
+    const col = mode === "dropoff" ? 0x4ade80 : 0x22c55e;
+    this.taxiMarkerGroup.children.forEach(ch => {
+      if (ch.material) ch.material.color.setHex(col);
+    });
+    this.taxiMarkerGroup.visible = true;
+  },
+
+  clearTaxiMarker() {
+    if (this.taxiMarkerGroup) this.taxiMarkerGroup.visible = false;
   },
 
   buildTerrain() {
@@ -1021,7 +1057,9 @@ window.World3D = {
       this.traffic.push({
         id: c.id, mesh, axis: c.axis, dir: c.dir, laneX: c.x, laneZ: c.z, speed: c.isTaxi ? 11 : 12,
         parked: false, color: c.color, driver: null,
-        isTaxi: c.isTaxi, taxiStopTimer: 0, passengerBot: null
+        city: c.x >= 0 ? "orden" : "pueblo",
+        isTaxi: c.isTaxi, taxiState: "patrol", taxiTimer: 0, taxiTarget: null, passengerNpcId: null,
+        taxiStopTimer: 0, passengerBot: null
       });
     });
   },
@@ -1045,11 +1083,42 @@ window.World3D = {
   },
 
   buildNPCs() {
-    [-110, -68, -26, 26, 68, 110].forEach((ix, i) => {
-      const m = this.createHumanoid(i < 3 ? 0xf59e0b : 0x38bdf8, i % 2 === 1, null);
-      m.position.set(ix - 6, 0, -9);
+    const puebloCoords = [
+      [-152, -9], [-110, -9], [-68, -9], [-26, -9],
+      [-152, 9], [-110, 9], [-68, 9], [-26, 9],
+      [-131, -46], [-89, -46], [-47, -46], [-131, 46],
+      [-89, 46], [-47, 46], [-110, -92], [-68, -92],
+      [-110, 92], [-68, 92], [-152, -138], [-68, -138],
+      [-152, 138], [-68, 138]
+    ];
+    const ordenCoords = [
+      [26, -9], [68, -9], [110, -9], [152, -9],
+      [26, 9], [68, 9], [110, 9], [152, 9],
+      [47, -46], [89, -46], [131, -46], [47, 46],
+      [89, 46], [131, 46], [68, -92], [110, -92],
+      [68, 92], [110, 92], [68, -138], [152, 138]
+    ];
+
+    puebloCoords.forEach(([x, z], i) => {
+      const m = this.createHumanoid(i % 2 === 0 ? 0xf59e0b : 0xfacc15, i % 3 === 1, null);
+      m.position.set(x, 0, z);
       this.scene.add(m);
-      this.npcs.push({ id: `npc_${i}`, mesh: m, dir: 1, baseX: ix - 6, baseZ: -9, hp: 60, dead: false, respawnAt: 0, hitCd: 0, inTaxi: false });
+      this.npcs.push({
+        id: `npc_p_${i}`, faction: "pueblo", mesh: m,
+        dir: i % 2 === 0 ? 1 : -1, baseX: x, baseZ: z, homeX: x, homeZ: z,
+        hp: 60, dead: false, respawnAt: 0, hitCd: 0, inTaxi: false, reservedByPlayer: false
+      });
+    });
+
+    ordenCoords.forEach(([x, z], i) => {
+      const m = this.createHumanoid(i % 2 === 0 ? 0x38bdf8 : 0x60a5fa, i % 3 === 1, null);
+      m.position.set(x, 0, z);
+      this.scene.add(m);
+      this.npcs.push({
+        id: `npc_o_${i}`, faction: "orden", mesh: m,
+        dir: i % 2 === 0 ? -1 : 1, baseX: x, baseZ: z, homeX: x, homeZ: z,
+        hp: 60, dead: false, respawnAt: 0, hitCd: 0, inTaxi: false, reservedByPlayer: false
+      });
     });
   },
 
