@@ -796,8 +796,9 @@ const Game = {
   },
 
   cycleRadioStation() {
+    const p = state.player;
     state.radioStation = (state.radioStation + 1) % RADIO_STATIONS.length;
-    if (state.radioOn && (state.player.bag.parlante || 0) > 0) {
+    if (state.radioOn && (p.bag.parlante || 0) > 0) {
       SoundFX.playRadioStation(state.radioStation, true);
       NetSync.updateMyPosition(p.x, p.z, p.rotY, true);
     }
@@ -1031,7 +1032,6 @@ const Game = {
       if (spot.mesh) spot.mesh.visible = state.hidingSpotsUsedDay[spot.id] !== state.dayIndex;
     });
 
-    // Aviso de entrada a casa ajena y contraataque defensivo en casas nivel 2 y 3
     if (Array.isArray(World3D.mapBuildings)) {
       World3D.mapBuildings.forEach(bld => {
         if (bld.type !== "house") return;
@@ -2163,7 +2163,7 @@ const Game = {
 
     ctx.fillStyle = "#1e293b"; ctx.fillRect(0, 0, w, h);
     ctx.translate(cx, cy);
-    ctx.rotate(-((p.rotY || 0) + Math.PI));
+    ctx.rotate((p.rotY || 0) + Math.PI);
     ctx.scale(zoom, zoom);
     ctx.translate(-p.x, -p.z);
 
@@ -2210,7 +2210,7 @@ const Game = {
     if (state.gpsTarget) {
       const dx = state.gpsTarget.x - p.x, dz = state.gpsTarget.z - p.z, dist = Math.hypot(dx, dz);
       if (dist * zoom > radius - 8) {
-        const ang = Math.atan2(dz, dx) - ((p.rotY || 0) + Math.PI);
+        const ang = Math.atan2(dz, dx) + (p.rotY || 0) + Math.PI;
         ctx.fillStyle = state.gpsTarget.isTaxi ? "#22c55e" : "#38bdf8";
         ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * (radius - 7), cy + Math.sin(ang) * (radius - 7), 3.2, 0, Math.PI * 2); ctx.fill();
       }
