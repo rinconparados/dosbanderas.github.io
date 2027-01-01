@@ -1,4 +1,4 @@
- /* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA 24H, NPCs DEFENSORES, TAXIS REALES, TELÉFONO, BOLSA Y GPS */
+/* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA 24H, NPCs DEFENSORES, TAXIS REALES, TELÉFONO, BOLSA Y GPS */
 const ALLOWED_BAG_KEYS = [
   "pan", "agua", "botiquin", "pescado", "cosecha", "leche",
   "balde", "baldeAgua", "cuerda", "linterna", "parlante",
@@ -2157,18 +2157,13 @@ const Game = {
     const cx = w / 2, cy = h / 2, radius = w / 2;
     const zoom = 1.15;
 
-    // En el mundo 3D: rotY = 0 mira hacia +Z, rotY = +PI/2 mira hacia +X.
-    // Se sincroniza con camYawOffset para que el frente de la cámara apunte hacia arriba en el minimapa.
-    const camYaw = window.World3D?.camYawOffset || 0;
-    const mapRot = (p.rotY || 0) + camYaw + Math.PI;
-
     ctx.clearRect(0, 0, w, h);
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.clip();
 
     ctx.fillStyle = "#1e293b"; ctx.fillRect(0, 0, w, h);
     ctx.translate(cx, cy);
-    ctx.rotate(-mapRot);
+    ctx.rotate((p.rotY || 0) + Math.PI);
     ctx.scale(zoom, zoom);
     ctx.translate(-p.x, -p.z);
 
@@ -2215,12 +2210,9 @@ const Game = {
     if (state.gpsTarget) {
       const dx = state.gpsTarget.x - p.x, dz = state.gpsTarget.z - p.z, dist = Math.hypot(dx, dz);
       if (dist * zoom > radius - 8) {
-        const worldAng = Math.atan2(dz, dx);
-        const screenAng = worldAng - mapRot;
+        const ang = Math.atan2(dz, dx) + (p.rotY || 0) + Math.PI;
         ctx.fillStyle = state.gpsTarget.isTaxi ? "#22c55e" : "#38bdf8";
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(screenAng) * (radius - 7), cy + Math.sin(screenAng) * (radius - 7), 3.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * (radius - 7), cy + Math.sin(ang) * (radius - 7), 3.2, 0, Math.PI * 2); ctx.fill();
       }
     }
 
