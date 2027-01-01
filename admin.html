@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#07111f" />
+  <title>Dos Banderas — Panel Admin</title>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    :root {
+      --bg: #07111f;
+      --panel: #0f1b2d;
+      --panel-2: #15243b;
+      --line: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #facc15;
+      --blue: #3b82f6;
+      --green: #22c55e;
+      --red: #ef4444;
+      --orange: #f97316;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at 15% 10%, rgba(250, 204, 21, 0.08), transparent 35%),
+                  radial-gradient(circle at 85% 90%, rgba(59, 130, 246, 0.14), transparent 40%),
+                  var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      padding: 16px;
+      line-height: 1.4;
+    }
+    .wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 18px;
+    }
+    header h1 { font-size: 20px; letter-spacing: -0.02em; }
+    header h1 span { color: var(--accent); }
+    .conn-pill {
+      padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 800;
+      border: 1px solid var(--line); background: rgba(15, 23, 42, 0.9);
+    }
+    .conn-pill.ok { border-color: rgba(34, 197, 94, 0.6); color: #86efac; }
+    .conn-pill.err { border-color: rgba(239, 68, 68, 0.6); color: #fca5a5; }
+    .conn-pill.wait { border-color: rgba(250, 204, 21, 0.5); color: #fde047; }
+
+    .limits-banner {
+      background: rgba(250, 204, 21, 0.08); border: 1px solid rgba(250, 204, 21, 0.35);
+      border-radius: 14px; padding: 12px 16px; font-size: 12.5px; color: #fef08a;
+    }
+    .limits-banner strong { color: #fff; }
+    .limits-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 6px 14px; margin-top: 8px; color: #e2e8f0;
+    }
+
+    .grid-main { display: grid; grid-template-columns: 310px 1fr; gap: 14px; align-items: start; }
+    @media (max-width: 920px) { .grid-main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card h2 { font-size: 15px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+
+    input, select, textarea {
+      width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid #334155;
+      background: #09111e; color: var(--text); font-size: 13px; font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
+
+    .user-list {
+      display: flex; flex-direction: column; gap: 6px; max-height: 520px; overflow-y: auto;
+    }
+    .user-item {
+      text-align: left; width: 100%; padding: 10px 12px; border-radius: 12px;
+      border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+      cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .user-item:hover { border-color: var(--accent); }
+    .user-item.active { border-color: var(--green); background: rgba(34, 197, 94, 0.14); }
+    .user-item small { color: var(--muted); display: block; font-size: 11px; }
+    .tag {
+      font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1); text-transform: uppercase;
+    }
+    .tag.pueblo { color: #fde047; }
+    .tag.orden { color: #93c5fd; }
+
+    .section-box {
+      background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .section-box h3 { font-size: 13.5px; color: var(--accent); }
+
+    .fields-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 9px;
+    }
+    .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .field .lim { color: #fde047; font-weight: 700; }
+
+    .checks-row { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+    .checks-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .checks-row input[type="checkbox"] { width: auto; }
+
+    .bag-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px;
+    }
+    .bag-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: #09111e; border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px;
+    }
+    .bag-row span { font-size: 12px; font-weight: 700; min-width: 84px; }
+    .bag-row input { width: 76px; padding: 5px 7px; text-align: center; }
+    .mini-btns { display: flex; gap: 4px; }
+    .mini-btns button {
+      border: 0; border-radius: 7px; padding: 5px 8px; font-weight: 800; cursor: pointer; font-size: 12px;
+      background: #1e293b; color: #fff;
+    }
+
+    .actions-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+    button.btn {
+      border: 0; border-radius: 11px; padding: 10px 14px; font-weight: 800; font-size: 13px;
+      cursor: pointer; color: #07111f; background: var(--accent);
+    }
+    button.btn.green { background: var(--green); }
+    button.btn.blue { background: var(--blue); color: #fff; }
+    button.btn.orange { background: var(--orange); color: #fff; }
+    button.btn.red { background: var(--red); color: #fff; }
+    button.btn.ghost { background: #1e293b; color: var(--text); border: 1px solid var(--line); }
+
+    .house-card {
+      background: #09111e; border: 1px solid var(--line); border-radius: 12px; padding: 10px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .house-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; z-index: 99;
+      background: #0f172a; border: 1px solid var(--accent); color: #fff;
+      padding: 11px 16px; border-radius: 12px; font-size: 13px; font-weight: 700;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.5);
+    }
+    .hidden { display: none !important; }
+    pre.raw-json {
+      background: #050a12; border: 1px solid var(--line); border-radius: 10px;
+      padding: 10px; font-size: 11px; max-height: 240px; overflow: auto; color: #93c5fd;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>🛡️ DOS <span>BANDERAS</span> — Admin Total</h1>
+        <small id="conn-detail" style="color:var(--muted);">Inicializando Firebase Realtime Database...</small>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <div id="conn-status" class="conn-pill wait">⏳ Conectando...</div>
+        <button class="btn ghost" onclick="AdminApp.refreshAll()">🔄 Recargar</button>
+      </div>
+    </header>
+
+    <section class="limits-banner">
+      <strong>📌 Referencia de límites reales del juego (según config/app/world3d):</strong>
+      <div class="limits-grid">
+        <div>• <strong>Fuerza (strength):</strong> máx. <code>45</code> (base 10)</div>
+        <div>• <strong>HP / Escudo:</strong> HP máx. según fuerza+nivel (base 100); Escudo máx. <code>100</code></div>
+        <div>• <strong>Hambre / Sed / Energía / Sueño:</strong> <code>0 – 100</code></div>
+        <div>• <strong>Tanque:</strong> desbloqueo Nv. <code>20+</code> ($1.850.000)</div>
+        <div>• <strong>Casas:</strong> Nivel <code>1–3</code> · Progreso <code>0–100%</code></div>
+        <div>• <strong>Bóveda casa:</strong> Nv.1 <code>$100.000</code> · Nv.2 <code>$500.000</code> · Nv.3 <code>$2.000.000</code></div>
+        <div>• <strong>HP Casa:</strong> Nv.1 <code>350</code> · Nv.2 <code>750</code> · Nv.3 <code>1400</code></div>
+        <div>• <strong>Bolsa / Vehículos:</strong> sin tope rígido en código (se guardan enteros ≥ 0)</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>🏛️ Estado Global del Mundo (Puente, Guerra y Fondos)</h2>
+      <div class="fields-grid">
+        <div class="field">
+          <label>Bandera del puente</label>
+          <select id="global-flag">
+            <option value="libre">libre</option>
+            <option value="pueblo">pueblo</option>
+            <option value="orden">orden</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Fondos Gobierno Pueblo (COP)</label>
+          <input id="gov-pueblo" type="number" step="1000" min="0" />
+        </div>
+        <div class="field">
+          <label>Fondos Gobierno Orden (COP)</label>
+          <input id="gov-orden" type="number" step="1000" min="0" />
+        </div>
+        <div class="field">
+          <label>Guerra activa</label>
+          <select id="war-active">
+            <option value="false">No (Paz)</option>
+            <option value="true">Sí (Activa)</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions-bar">
+        <button class="btn blue" onclick="AdminApp.saveWorldState()">💾 Guardar Estado Global</button>
+        <button class="btn orange" onclick="AdminApp.toggleWarNow()">⚔️ Iniciar / Detener Guerra</button>
+      </div>
+    </section>
+
+    <div class="grid-main">
+      <aside class="card">
+        <h2>🔎 Buscar Usuario</h2>
+        <input id="search-user" type="search" placeholder="Escribe usuario o nombre..." oninput="AdminApp.renderUserList()" />
+        <small id="users-count" style="color:var(--muted);">0 usuarios</small>
+        <div id="user-list" class="user-list"></div>
+      </aside>
+
+      <main id="editor-panel" class="card">
+        <h2>👤 Inspector y Editor de Usuario</h2>
+        <div id="empty-state" style="color:var(--muted); padding:24px 0;">
+          Busca y selecciona un usuario a la izquierda para ver y modificar todo lo que tiene.
+        </div>
+
+        <div id="editor-content" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong id="ed-title" style="font-size:18px;">@usuario</strong>
+              <small id="ed-online" style="display:block; color:var(--muted);"></small>
+            </div>
+            <div class="actions-bar">
+              <button class="btn green" onclick="AdminApp.saveAllUser()">💾 Guardar Todo</button>
+              <button class="btn blue" onclick="AdminApp.sendMoneyModal()">💸 Enviar Giro</button>
+              <button class="btn red" onclick="AdminApp.deleteUser()">🗑️ Eliminar Usuario</button>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <h3>Identidad, Estadísticas y Posición</h3>
+            <div class="fields-grid">
+              <div class="field"><label>Nombre visible</label><input id="f-name" type="text" maxlength="24" /></div>
+              <div class="field"><label>Bando</label>
+                <select id="f-faction"><option value="pueblo">pueblo</option><option value="orden">orden</option></select>
+              </div>
+              <div class="field"><label>Género</label>
+                <select id="f-gender"><option value="hombre">hombre</option><option value="mujer">mujer</option></select>
+              </div>
+              <div class="field"><label>Dinero en mano (COP)</label><input id="f-money" type="number" min="0" step="1000" /></div>
+              <div class="field"><label>Nivel</label><input id="f-level" type="number" min="1" step="1" /></div>
+              <div class="field"><label>XP</label><input id="f-xp" type="number" min="0" step="5" /></div>
+              <div class="field"><label>Fuerza <span class="lim">(máx 45)</span></label><input id="f-strength" type="number" min="1" max="45" /></div>
+              <div class="field"><label>Poder (power)</label><input id="f-power" type="number" min="0" /></div>
+              <div class="field"><label>HP</label><input id="f-hp" type="number" min="0" /></div>
+              <div class="field"><label>Escudo <span class="lim">(máx 100)</span></label><input id="f-armor" type="number" min="0" max="100" /></div>
+              <div class="field"><label>Hambre <span class="lim">(0-100)</span></label><input id="f-hunger" type="number" min="0" max="100" /></div>
+              <div class="field"><label>Sed <span class="lim">(0-100)</span></label><input id="f-thirst" type="number" min="0" max="100" /></div>
+              <div class="field"><label>Energía <span class="lim">(0-100)</span></label><input id="f-energy" type="number" min="0" max="100" /></div>
+              <div class="field"><label>Sueño <span class="lim">(0-100)</span></label><input id="f-sleep" type="number" min="0" max="100" /></div>
+              <div class="field"><label>Posición X</label><input id="f-x" type="number" step="0.5" /></div>
+              <div class="field"><label>Posición Z</label><input id="f-z" type="number" step="0.5" /></div>
+              <div class="field"><label>Rotación Y</label><input id="f-rotY" type="number" step="0.1" /></div>
+              <div class="field"><label>Arma equipada</label>
+                <select id="f-weapon">
+                  <option value="">Ninguna (Puños)</option>
+                  <option value="knife">knife (Cuchillo)</option>
+                  <option value="pistol">pistol (Pistola)</option>
+                </select>
+              </div>
+              <div class="field"><label>Usos caña pesca</label><input id="f-rodUses" type="number" min="0" /></div>
+            </div>
+            <div class="checks-row">
+              <label><input id="f-verified" type="checkbox" /> Verificado (✓)</label>
+              <label><input id="f-isPolice" type="checkbox" /> Policía activo</label>
+              <label><input id="f-hasDog" type="checkbox" /> Perro mascota</label>
+              <label><input id="f-ownedTank" type="checkbox" /> Dueño de Tanque</label>
+              <label><input id="f-inTank" type="checkbox" /> En Tanque ahora</label>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <h3>🎒 Bolsa / Inventario (Quitar, poner o aumentar)</h3>
+            <div id="bag-editor" class="bag-grid"></div>
+          </div>
+
+          <div class="section-box">
+            <h3>🚗 Bienes y Vehículos (Carro propio, Garaje, Carro robado)</h3>
+            <div class="fields-grid">
+              <div class="field"><label>Tiene carro propio</label>
+                <select id="v-has-owned"><option value="no">No</option><option value="yes">Sí</option></select>
+              </div>
+              <div class="field"><label>Color carro (hex)</label><input id="v-color" type="number" value="15670068" /></div>
+              <div class="field"><label>Neón en carro</label>
+                <select id="v-neon"><option value="false">No</option><option value="true">Sí</option></select>
+              </div>
+              <div class="field"><label>Garaje X</label><input id="v-gx" type="number" step="0.5" /></div>
+              <div class="field"><label>Garaje Z</label><input id="v-gz" type="number" step="0.5" /></div>
+              <div class="field"><label>Carro robado ID</label><input id="v-stolen-id" type="text" placeholder="ej. car_3 o vacío" /></div>
+            </div>
+            <div class="actions-bar">
+              <button class="btn ghost" onclick="AdminApp.clearStolenCar()">Limpiar carro robado</button>
+              <button class="btn ghost" onclick="AdminApp.clearGarageCar()">Limpiar garaje</button>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <h3>🏠 Casas del Usuario (Dueño, Nivel 1-3, Progreso, HP, Bóveda, Torreta, Invitados)</h3>
+            <div id="houses-editor" style="display:flex; flex-direction:column; gap:8px;"></div>
+            <div class="fields-grid">
+              <div class="field"><label>Asignar nueva casa (ID)</label><input id="assign-house-id" type="text" placeholder="ej. p_cn_3" /></div>
+              <div class="field" style="display:flex; align-items:flex-end;">
+                <button class="btn blue" style="width:100%;" onclick="AdminApp.assignHouseToUser()">➕ Asignar Casa</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-box">
+            <h3>📄 JSON Completo del Perfil (Edición Avanzada)</h3>
+            <pre id="raw-profile-json" class="raw-json"></pre>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDc-GmTkCoDAN57dlM4fnlFStB-Y-vjIfs",
+      authDomain: "dosbanderas-7032c.firebaseapp.com",
+      databaseURL: "https://dosbanderas-7032c-default-rtdb.firebaseio.com",
+      projectId: "dosbanderas-7032c",
+      storageBucket: "dosbanderas-7032c.firebasestorage.app",
+      messagingSenderId: "979436708668",
+      appId: "1:979436708668:web:14345802b3937b9c113439",
+      measurementId: "G-D2MME8X1L9"
+    };
+
+    const BAG_KEYS = [
+      "pan", "agua", "leche", "hueso", "botiquin", "balde", "baldeAgua",
+      "cuerda", "linterna", "parlante", "pescado", "cosecha", "cuchillo",
+      "pistola", "municionPesada", "antorcha", "explosivo", "chaleco", "kitReparacion"
+    ];
+
+    const HOUSE_VAULT_MAX = { 1: 100000, 2: 500000, 3: 2000000 };
+    const HOUSE_HP_MAX = { 1: 350, 2: 750, 3: 1400 };
+
+    const AdminApp = {
+      db: null,
+      users: {},
+      onlinePlayers: {},
+      houses: {},
+      selectedUser: null,
+
+      toast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.remove("hidden");
+        clearTimeout(this._t);
+        this._t = setTimeout(() => el.classList.add("hidden"), 3000);
+      },
+
+      setConn(state, text, detail) {
+        const pill = document.getElementById("conn-status");
+        pill.className = "conn-pill " + state;
+        pill.textContent = text;
+        if (detail) document.getElementById("conn-detail").textContent = detail;
+      },
+
+      init() {
+        try {
+          if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+          this.db = firebase.database();
+
+          this.db.ref(".info/connected").on("value", snap => {
+            if (snap.val() === true) {
+              this.setConn("ok", "✅ Conectado a Firebase", "RTDB activo · Lectura y escritura habilitadas");
+            } else {
+              this.setConn("err", "❌ Desconectado de Firebase", "Revisa conexión o reglas de Realtime Database");
+            }
+          });
+
+          this.db.ref("users").on("value", snap => {
+            this.users = snap.val() || {};
+            this.renderUserList();
+            if (this.selectedUser && this.users[this.selectedUser]) {
+              this.renderRawJson();
+            }
+          }, err => {
+            this.setConn("err", "❌ Error de permisos", err.message);
+          });
+
+          this.db.ref("world/players").on("value", snap => {
+            this.onlinePlayers = snap.val() || {};
+            this.renderUserList();
+          });
+
+          this.db.ref("world/houses").on("value", snap => {
+            this.houses = snap.val() || {};
+            if (this.selectedUser) this.renderHousesEditor();
+          });
+
+          this.db.ref("world/state").on("value", snap => {
+            const st = snap.val() || {};
+            document.getElementById("global-flag").value = st.flag || "libre";
+            document.getElementById("gov-pueblo").value = st.govFunds?.pueblo ?? 0;
+            document.getElementById("gov-orden").value = st.govFunds?.orden ?? 0;
+            document.getElementById("war-active").value = String(!!st.war?.active);
+          });
+        } catch (err) {
+          this.setConn("err", "❌ Error al iniciar", err.message);
+        }
+      },
+
+      refreshAll() {
+        if (!this.db) return;
+        this.db.ref().once("value").then(() => this.toast("Datos sincronizados."));
+      },
+
+      renderUserList() {
+        const q = (document.getElementById("search-user").value || "").trim().toLowerCase();
+        const keys = Object.keys(this.users).filter(u => {
+          const p = this.users[u]?.profile || {};
+          return !q || u.toLowerCase().includes(q) || String(p.name || "").toLowerCase().includes(q);
+        });
+        document.getElementById("users-count").textContent = `${keys.length} usuarios encontrados`;
+
+        const onlineUsers = new Set(Object.values(this.onlinePlayers || {}).map(o => o?.user));
+        const list = document.getElementById("user-list");
+        list.innerHTML = keys.map(u => {
+          const p = this.users[u]?.profile || {};
+          const active = u === this.selectedUser ? "active" : "";
+          const isOn = onlineUsers.has(u) ? "🟢 Online" : "⚫ Offline";
+          return `
+            <button class="user-item ${active}" onclick="AdminApp.selectUser('${u}')">
+              <div>
+                <strong>@${u}</strong>
+                <small>${p.name || u} · Nv.${p.level || 1} · $${Number(p.money || 0).toLocaleString("es-CO")} · ${isOn}</small>
+              </div>
+              <span class="tag ${p.faction || "pueblo"}">${p.faction || "pueblo"}</span>
+            </button>
+          `;
+        }).join("") || `<small style="color:var(--muted);">Sin resultados.</small>`;
+      },
+
+      selectUser(u) {
+        this.selectedUser = u;
+        this.renderUserList();
+        const entry = this.users[u];
+        if (!entry) return;
+        const p = entry.profile || {};
+        const bag = p.bag || {};
+
+        document.getElementById("empty-state").classList.add("hidden");
+        document.getElementById("editor-content").classList.remove("hidden");
+        document.getElementById("ed-title").textContent = `@${u}`;
+        document.getElementById("ed-online").textContent = `Última actividad: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString("es-CO") : "N/A"}`;
+
+        document.getElementById("f-name").value = p.name || u;
+        document.getElementById("f-faction").value = p.faction || "pueblo";
+        document.getElementById("f-gender").value = p.gender || "hombre";
+        document.getElementById("f-money").value = p.money ?? 0;
+        document.getElementById("f-level").value = p.level ?? 1;
+        document.getElementById("f-xp").value = p.xp ?? 0;
+        document.getElementById("f-strength").value = p.strength ?? 10;
+        document.getElementById("f-power").value = p.power ?? 0;
+        document.getElementById("f-hp").value = p.hp ?? 100;
+        document.getElementById("f-armor").value = p.armor ?? 0;
+        document.getElementById("f-hunger").value = p.hunger ?? 100;
+        document.getElementById("f-thirst").value = p.thirst ?? 100;
+        document.getElementById("f-energy").value = p.energy ?? 100;
+        document.getElementById("f-sleep").value = p.sleep ?? 100;
+        document.getElementById("f-x").value = p.x ?? -36;
+        document.getElementById("f-z").value = p.z ?? 0;
+        document.getElementById("f-rotY").value = p.rotY ?? 0;
+        document.getElementById("f-weapon").value = p.equippedWeapon || "";
+        document.getElementById("f-rodUses").value = p.rodUses ?? 0;
+
+        document.getElementById("f-verified").checked = !!p.verified;
+        document.getElementById("f-isPolice").checked = !!p.isPolice;
+        document.getElementById("f-hasDog").checked = !!p.hasDog;
+        document.getElementById("f-ownedTank").checked = !!p.ownedTank;
+        document.getElementById("f-inTank").checked = !!p.inTank;
+
+        document.getElementById("bag-editor").innerHTML = BAG_KEYS.map(k => `
+          <div class="bag-row">
+            <span>${k}</span>
+            <input id="bag-${k}" type="number" min="0" value="${Number(bag[k] || 0)}" oninput="AdminApp.renderRawJson()" />
+            <div class="mini-btns">
+              <button onclick="AdminApp.stepBag('${k}', -1)">-</button>
+              <button onclick="AdminApp.stepBag('${k}', 1)">+</button>
+              <button onclick="AdminApp.stepBag('${k}', 10)">+10</button>
+            </div>
+          </div>
+        `).join("");
+
+        const gc = p.garagedCar || {};
+        const sc = p.stolenCar || {};
+        document.getElementById("v-has-owned").value = p.ownedCar ? "yes" : "no";
+        document.getElementById("v-color").value = p.ownedCar?.color || gc.color || 15670068;
+        document.getElementById("v-neon").value = String(!!p.ownedCar?.neon);
+        document.getElementById("v-gx").value = gc.x ?? "";
+        document.getElementById("v-gz").value = gc.z ?? "";
+        document.getElementById("v-stolen-id").value = sc.id || "";
+
+        this.renderHousesEditor();
+        this.renderRawJson();
+      },
+
+      stepBag(key, delta) {
+        const inp = document.getElementById("bag-" + key);
+        if (!inp) return;
+        inp.value = Math.max(0, Number(inp.value || 0) + delta);
+        this.renderRawJson();
+      },
+
+      renderHousesEditor() {
+        const u = this.selectedUser;
+        if (!u) return;
+        const owned = Object.entries(this.houses || {}).filter(([, h]) => h && h.owner === u);
+        const box = document.getElementById("houses-editor");
+        if (!owned.length) {
+          box.innerHTML = `<small style="color:var(--muted);">Este usuario no tiene casas asignadas en world/houses.</small>`;
+          return;
+        }
+        box.innerHTML = owned.map(([id, h]) => {
+          const lvl = Math.max(1, Math.min(3, Number(h.level || 1)));
+          const vMax = HOUSE_VAULT_MAX[lvl];
+          const hpMax = HOUSE_HP_MAX[lvl];
+          return `
+            <div class="house-card" data-house-id="${id}">
+              <div class="house-head">
+                <strong>🏠 ${id}</strong>
+                <button class="btn red" style="padding:6px 10px; font-size:11px;" onclick="AdminApp.releaseHouse('${id}')">Quitar Casa</button>
+              </div>
+              <div class="fields-grid">
+                <div class="field"><label>Nivel (1-3)</label>
+                  <select class="h-lvl"><option value="1" ${lvl===1?"selected":""}>1</option><option value="2" ${lvl===2?"selected":""}>2</option><option value="3" ${lvl===3?"selected":""}>3</option></select>
+                </div>
+                <div class="field"><label>Progreso (0-100)</label><input class="h-prog" type="number" min="0" max="100" value="${h.progress ?? 100}" /></div>
+                <div class="field"><label>HP (máx ${hpMax})</label><input class="h-hp" type="number" min="0" max="${hpMax}" value="${h.hp ?? hpMax}" /></div>
+                <div class="field"><label>Bóveda $ (máx ${vMax.toLocaleString("es-CO")})</label><input class="h-vault" type="number" min="0" max="${vMax}" value="${h.vault?.money ?? 0}" /></div>
+                <div class="field"><label>Torreta</label>
+                  <select class="h-turret"><option value="true" ${h.turretEnabled!==false?"selected":""}>Encendida</option><option value="false" ${h.turretEnabled===false?"selected":""}>Apagada</option></select>
+                </div>
+                <div class="field"><label>Invitados (coma)</label><input class="h-guests" type="text" value="${(h.invitedGuests || []).join(", ")}" /></div>
+              </div>
+              <button class="btn green" style="align-self:flex-start;" onclick="AdminApp.saveHouse('${id}')">💾 Guardar Casa ${id}</button>
+            </div>
+          `;
+        }).join("");
+      },
+
+      collectProfilePayload() {
+        const u = this.selectedUser;
+        const prev = this.users[u]?.profile || {};
+        const bag = {};
+        BAG_KEYS.forEach(k => {
+          bag[k] = Math.max(0, Math.floor(Number(document.getElementById("bag-" + k)?.value ?? prev.bag?.[k] ?? 0)));
+        });
+
+        const hasOwned = document.getElementById("v-has-owned").value === "yes";
+        const carColor = Number(document.getElementById("v-color").value || 15670068);
+        const carNeon = document.getElementById("v-neon").value === "true";
+        const gx = document.getElementById("v-gx").value;
+        const gz = document.getElementById("v-gz").value;
+        const stolenId = (document.getElementById("v-stolen-id").value || "").trim();
+
+        const strength = Math.max(1, Math.min(45, Number(document.getElementById("f-strength").value || 10)));
+        const armor = Math.max(0, Math.min(100, Number(document.getElementById("f-armor").value || 0)));
+        const ownedTank = document.getElementById("f-ownedTank").checked;
+
+        return {
+          ...prev,
+          user: u,
+          name: (document.getElementById("f-name").value || u).trim().slice(0, 24),
+          faction: document.getElementById("f-faction").value,
+          gender: document.getElementById("f-gender").value,
+          money: Math.max(0, Math.round(Number(document.getElementById("f-money").value || 0))),
+          level: Math.max(1, Math.floor(Number(document.getElementById("f-level").value || 1))),
+          xp: Math.max(0, Math.floor(Number(document.getElementById("f-xp").value || 0))),
+          strength,
+          power: Math.max(0, Math.floor(Number(document.getElementById("f-power").value || 0))),
+          hp: Math.max(0, Number(document.getElementById("f-hp").value || 100)),
+          armor,
+          hunger: Math.max(0, Math.min(100, Number(document.getElementById("f-hunger").value || 0))),
+          thirst: Math.max(0, Math.min(100, Number(document.getElementById("f-thirst").value || 0))),
+          energy: Math.max(0, Math.min(100, Number(document.getElementById("f-energy").value || 0))),
+          sleep: Math.max(0, Math.min(100, Number(document.getElementById("f-sleep").value || 0))),
+          x: Number(document.getElementById("f-x").value || 0),
+          z: Number(document.getElementById("f-z").value || 0),
+          rotY: Number(document.getElementById("f-rotY").value || 0),
+          equippedWeapon: document.getElementById("f-weapon").value || null,
+          rodUses: Math.max(0, Math.floor(Number(document.getElementById("f-rodUses").value || 0))),
+          verified: document.getElementById("f-verified").checked,
+          isPolice: document.getElementById("f-isPolice").checked,
+          hasDog: document.getElementById("f-hasDog").checked,
+          ownedTank: ownedTank ? (prev.ownedTank || { faction: document.getElementById("f-faction").value, boughtAt: Date.now() }) : null,
+          inTank: ownedTank && document.getElementById("f-inTank").checked,
+          bag,
+          ownedCar: hasOwned ? { color: carColor, neon: carNeon } : null,
+          garagedCar: (gx !== "" && gz !== "") ? { x: Number(gx), z: Number(gz), rotY: prev.garagedCar?.rotY || 0, color: carColor, neon: carNeon } : null,
+          stolenCar: stolenId ? { ...(prev.stolenCar || {}), id: stolenId, color: carColor, neon: carNeon } : null
+        };
+      },
+
+      renderRawJson() {
+        if (!this.selectedUser) return;
+        document.getElementById("raw-profile-json").textContent = JSON.stringify(this.collectProfilePayload(), null, 2);
+      },
+
+      async saveAllUser() {
+        const u = this.selectedUser;
+        if (!u || !this.db) return;
+        const payload = this.collectProfilePayload();
+        await this.db.ref("users/" + u + "/profile").update(payload);
+        this.toast(`✅ Perfil de @${u} guardado.`);
+      },
+
+      clearStolenCar() {
+        document.getElementById("v-stolen-id").value = "";
+        this.renderRawJson();
+      },
+
+      clearGarageCar() {
+        document.getElementById("v-gx").value = "";
+        document.getElementById("v-gz").value = "";
+        this.renderRawJson();
+      },
+
+      async assignHouseToUser() {
+        const u = this.selectedUser;
+        const hId = (document.getElementById("assign-house-id").value || "").trim();
+        if (!u || !hId) return this.toast("Escribe el ID de la casa.");
+        const cur = this.houses[hId] || {};
+        await this.db.ref("world/houses/" + hId).set({
+          ...cur,
+          owner: u,
+          level: cur.level || 1,
+          progress: cur.progress ?? 100,
+          hp: cur.hp ?? HOUSE_HP_MAX[cur.level || 1],
+          vault: cur.vault || { money: 0, items: {} },
+          turretEnabled: cur.turretEnabled !== false,
+          guests: cur.guests || [],
+          invitedGuests: cur.invitedGuests || []
+        });
+        document.getElementById("assign-house-id").value = "";
+        this.toast(`🏠 Casa ${hId} asignada a @${u}.`);
+      },
+
+      async saveHouse(hId) {
+        const card = document.querySelector(`.house-card[data-house-id="${hId}"]`);
+        if (!card) return;
+        const lvl = Math.max(1, Math.min(3, Number(card.querySelector(".h-lvl").value || 1)));
+        const prog = Math.max(0, Math.min(100, Number(card.querySelector(".h-prog").value || 0)));
+        const hp = Math.max(0, Math.min(HOUSE_HP_MAX[lvl], Number(card.querySelector(".h-hp").value || 0)));
+        const vaultMoney = Math.max(0, Math.min(HOUSE_VAULT_MAX[lvl], Number(card.querySelector(".h-vault").value || 0)));
+        const turretEnabled = card.querySelector(".h-turret").value === "true";
+        const guests = (card.querySelector(".h-guests").value || "")
+          .split(",").map(s => s.trim().toLowerCase().replace(/[^a-z0-9_]/g, "")).filter(Boolean);
+        const cur = this.houses[hId] || {};
+        await this.db.ref("world/houses/" + hId).set({
+          ...cur,
+          owner: this.selectedUser,
+          level: lvl,
+          progress: prog,
+          hp,
+          turretEnabled,
+          invitedGuests: guests,
+          guests,
+          vault: { ...(cur.vault || { items: {} }), money: vaultMoney }
+        });
+        this.toast(`💾 Casa ${hId} actualizada.`);
+      },
+
+      async releaseHouse(hId) {
+        const cur = this.houses[hId] || {};
+        await this.db.ref("world/houses/" + hId).set({
+          ...cur,
+          owner: null,
+          invitedGuests: [],
+          guests: [],
+          vault: { money: 0, items: {} }
+        });
+        this.toast(`🔓 Casa ${hId} liberada.`);
+      },
+
+      async sendMoneyModal() {
+        const u = this.selectedUser;
+        if (!u) return;
+        const raw = prompt(`Monto COP a enviar por transferencia a @${u}:`, "50000");
+        const amt = Math.round(Number(raw || 0));
+        if (!amt || amt <= 0) return;
+        await this.db.ref("transfers/" + u).push({ from: "admin", to: u, amount: amt, ts: Date.now() });
+        this.toast(`💸 Giro de $${amt.toLocaleString("es-CO")} enviado a @${u}.`);
+      },
+
+      async deleteUser() {
+        const u = this.selectedUser;
+        if (!u) return;
+        if (!confirm(`¿Eliminar permanentemente a @${u} de users/?`)) return;
+        await this.db.ref("users/" + u).remove();
+        this.selectedUser = null;
+        document.getElementById("editor-content").classList.add("hidden");
+        document.getElementById("empty-state").classList.remove("hidden");
+        this.toast(`🗑️ Usuario @${u} eliminado.`);
+      },
+
+      async saveWorldState() {
+        const flag = document.getElementById("global-flag").value;
+        const pueblo = Math.max(0, Math.round(Number(document.getElementById("gov-pueblo").value || 0)));
+        const orden = Math.max(0, Math.round(Number(document.getElementById("gov-orden").value || 0)));
+        const active = document.getElementById("war-active").value === "true";
+        await this.db.ref("world/state").update({
+          flag,
+          govFunds: { pueblo, orden },
+          "war/active": active
+        });
+        this.toast("🌍 Estado global guardado.");
+      },
+
+      async toggleWarNow() {
+        const active = document.getElementById("war-active").value === "true";
+        const next = !active;
+        await this.db.ref("world/state/war").update({
+          active: next,
+          attackerFaction: "pueblo",
+          defenderFaction: "orden"
+        });
+        this.toast(next ? "⚔️ Guerra activada." : "🕊️ Guerra detenida.");
+      }
+    };
+
+    window.addEventListener("DOMContentLoaded", () => AdminApp.init());
+  </script>
+</body>
+</html>
