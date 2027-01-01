@@ -383,7 +383,6 @@ const TaxiSystem = {
       }
     });
 
-    // NPCs caminantes + defensa diaria en guerra
     World3D.npcs.forEach(n => {
       if (n.dead) {
         if (now >= n.respawnAt) { n.dead = false; n.hp = 60; n.inTaxi = false; n.mesh.visible = true; n.mesh.position.set(n.homeX, 0, n.homeZ); }
@@ -610,7 +609,8 @@ const Game = {
     });
     camZone.addEventListener("pointermove", e => {
       if (!camDrag || !camZone.hasPointerCapture(e.pointerId)) return;
-      World3D.camYawOffset -= (e.clientX - lastCamX) * 0.0085;
+      // Reparación de doble inversión: alineado con el sentido del arrastre de cámara
+      World3D.camYawOffset += (e.clientX - lastCamX) * 0.0085;
       lastCamX = e.clientX;
     });
     const stopCamDrag = () => { camDrag = false; };
