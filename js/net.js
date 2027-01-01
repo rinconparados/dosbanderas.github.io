@@ -4,13 +4,17 @@ const NetSync = {
   enabled: false,
   uid: null,
   hostRef: null,
+  playersRef: null,
   listenersAttached: false,
   privateChatRef: null,
   activePrivatePeer: null,
   lastEventSpawnAt: 0,
   lastShotSoundAt: 0,
   lastHornSoundAt: 0,
-  pendingProfileSave: null,
+  lastPosPushAt: 0,
+  lastPosSnapshot: "",
+  pendingProfileTimer: null,
+  pendingProfileData: null,
 
   init() {
     if (this.enabled && this.db) return;
@@ -36,14 +40,16 @@ const NetSync = {
     if (!this.enabled || !this.db || this.listenersAttached) return;
     this.listenersAttached = true;
 
-    const playersRef = this.db.ref("world/players");
-    playersRef.on("child_added", snap => this.handleRemotePlayer(snap.key, snap.val()));
-    playersRef.on("child_changed", snap => this.handleRemotePlayer(snap.key, snap.val()));
-    playersRef.on("child_removed", snap => {
+    this.playersRef = this.db.ref("world/players");
+    this.playersRef.on("child_added", snap => this.handleRemotePlayer(snap.key, snap.val()));
+    this.playersRef.on("child_changed", snap => this.handleRemotePlayer(snap.key, snap.val()));
+    this.playersRef.on("child_removed", snap => {
       const id = snap.key;
-      if (id === this.uid) return;
+      if (!id || id === this.uid) return;
       delete state.otherPlayers[id];
-      if (window.World3D) World3D.removeOtherPlayer(id);
+      if (window.World3D && typeof World3D.removeOtherPlayer === "function") {
+        World3D.removeOtherPlayer(id);
+      }
     });
 
     this.db.ref("world/state").on("value", snap => {
@@ -79,7 +85,9 @@ const NetSync = {
         const ev = d.event;
         if (!ev.claimed && Date.now() - (ev.createdAt || 0) < 180000) {
           state.worldEvent = ev;
-          if (window.World3D) World3D.setEventCrate(ev.x, ev.z, ev.label);
+          if (window.World3D && typeof World3D.setEventCrate === "function") {
+            World3D.setEventCrate(ev.x, ev.z, ev.label);
+          }
         } else {
           state.worldEvent = null;
           if (window.World3D) World3D.clearEventCrate();
@@ -157,11 +165,11 @@ const NetSync = {
         if (hit.respectHide && now < (state.player.hiddenUntil || 0)) return;
         if (state.war.active && hit.attackerFaction && hit.attackerFaction === state.player.faction) return;
         const dmg = Math.max(1, Number(hit.dmg || 0));
-        state.player.hp = Math.max(0, state.player.hp - dmg);
+        const applied = window.Game?.applyDamageWithArmor ? Game.applyDamageWithArmor(dmg) : (state.player.hp = Math.max(0, state.player.hp - dmg), dmg);
         state.shakeTime = Math.max(state.shakeTime, 0.22);
         SoundFX.hit(0.9);
         if (window.Game) {
-          Game.spawnFloatingText(state.player.x, 3.2, state.player.z, `-${dmg}`, "dmg");
+          Game.spawnFloatingText(state.player.x, 3.2, state.player.z, `-${applied}`, "dmg");
           if (state.player.hp <= 0) {
             Game.triggerDeath(hit.weapon === "Arresto policial" ? "jail" : "hospital");
           } else {
@@ -214,8 +222,23 @@ const NetSync = {
 
   handleRemotePlayer(id, data) {
     if (!id || id === this.uid || !data) return;
+    const now = Date.now();
+    if (data.ts && now - Number(data.ts) > 45000) {
+      delete state.otherPlayers[id];
+      if (window.World3D && typeof World3D.removeOtherPlayer === "function") {
+        World3D.removeOtherPlayer(id);
+      }
+      return;
+    }
     const prev = state.otherPlayers[id] || {};
-    const merged = { ...prev, ...data, user: data.user || prev.user || id };
+    const merged = {
+      ...prev,
+      ...data,
+      user: data.user || prev.user || id,
+      x: Number.isFinite(Number(data.x)) ? Number(data.x) : (prev.x ?? -36),
+      z: Number.isFinite(Number(data.z)) ? Number(data.z) : (prev.z ?? 0),
+      rotY: Number.isFinite(Number(data.r)) ? Number(data.r) : (prev.rotY ?? 0)
+    };
     state.otherPlayers[id] = merged;
     if (data.chat && data.chat.text && data.chat.ts) {
       const cur = state.chatBubbles[id];
@@ -223,7 +246,7 @@ const NetSync = {
         state.chatBubbles[id] = { text: data.chat.text, ts: data.chat.ts };
       }
     }
-    if (state.started && window.World3D) {
+    if (state.started && window.World3D && typeof World3D.updateOtherPlayer === "function") {
       World3D.updateOtherPlayer(id, merged);
     }
   },
@@ -259,14 +282,24 @@ const NetSync = {
     const hidVal = now < (p.hiddenUntil || 0) ? 1 : 0;
     const wntVal = !state.war.active && now < (p.wantedUntil || 0) ? 1 : 0;
     const bubble = state.chatBubbles[this.uid];
+    const carId = state.inVehicle?.id || "";
     const payload = {
       user: cleanUser(p.user),
       name: p.name || p.user,
       faction: p.faction || "pueblo",
       verified: !!(p.verified || p.level >= 10),
+      isPolice: !!p.isPolice,
       x: r1(x),
       z: r1(z),
       r: r1(rotY),
+      carId,
+      carColor: p.ownedCar?.color || 0xef4444,
+      carNeon: p.ownedCar?.neon ? 1 : 0,
+      carParked: p.garagedCar ? 1 : 0,
+      garageX: r1(p.garagedCar?.x ?? 0),
+      garageZ: r1(p.garagedCar?.z ?? 0),
+      garageRotY: r1(p.garagedCar?.rotY ?? 0),
+      hasDog: !!p.hasDog,
       tank: p.inTank ? 1 : 0,
       wnt: wntVal,
       hid: hidVal,
@@ -276,6 +309,13 @@ const NetSync = {
       ts: now
     };
     if (bubble && now - bubble.ts < 8500) payload.chat = bubble;
+
+    const snapKey = `${payload.x}|${payload.z}|${payload.r}|${payload.carId}|${payload.tank}|${payload.wnt}|${payload.hid}|${payload.spk}|${payload.rst}|${bubble?.ts || 0}`;
+    const elapsed = Date.now() - this.lastPosPushAt;
+    if (!force && snapKey === this.lastPosSnapshot && elapsed < 1500) return;
+    this.lastPosSnapshot = snapKey;
+    this.lastPosPushAt = Date.now();
+
     const ref = this.db.ref("world/players/" + this.uid);
     if (force) ref.onDisconnect().remove().catch(() => {});
     ref.update(payload).catch(() => {});
@@ -464,40 +504,50 @@ const NetSync = {
   saveUserProfile(user, profile) {
     const u = cleanUser(user);
     if (!this.enabled || !this.db || !u) return;
-    const cleanProfile = {
-      user: u,
-      name: profile.name || u,
-      gender: profile.gender || "hombre",
-      faction: profile.faction || "pueblo",
-      verified: !!profile.verified,
-      isPolice: !!profile.isPolice,
-      hp: Math.round(profile.hp ?? 100),
-      hunger: Math.round(profile.hunger ?? 100),
-      thirst: Math.round(profile.thirst ?? 100),
-      energy: Math.round(profile.energy ?? 100),
-      sleep: Math.round(profile.sleep ?? 100),
-      strength: Number(profile.strength ?? 10),
-      level: Number(profile.level ?? 1),
-      xp: Number(profile.xp ?? 0),
-      power: Number(profile.power ?? 0),
-      money: Math.max(0, Math.round(profile.money ?? 0)),
-      bag: profile.bag || {},
-      vault: profile.vault || { money: 0, items: {} },
-      hasDog: !!profile.hasDog,
-      equippedWeapon: profile.equippedWeapon || null,
-      rodUses: Number(profile.rodUses || 0),
-      ownedCar: profile.ownedCar || null,
-      garagedCar: profile.garagedCar || null,
-      stolenCar: profile.stolenCar || null,
-      ownedTank: profile.ownedTank || null,
-      inTank: !!profile.inTank,
-      dailyObjectives: profile.dailyObjectives || null,
-      x: r1(profile.x ?? -36),
-      z: r1(profile.z ?? 0),
-      rotY: r1(profile.rotY ?? 0),
-      lastSeen: Date.now()
-    };
-    this.db.ref("users/" + u + "/profile").update(cleanProfile).catch(() => {});
+    this.pendingProfileData = { u, profile: { ...profile } };
+    if (this.pendingProfileTimer) return;
+    this.pendingProfileTimer = setTimeout(() => {
+      this.pendingProfileTimer = null;
+      const item = this.pendingProfileData;
+      this.pendingProfileData = null;
+      if (!item) return;
+      const pr = item.profile;
+      const cleanProfile = {
+        user: item.u,
+        name: pr.name || item.u,
+        gender: pr.gender || "hombre",
+        faction: pr.faction || "pueblo",
+        verified: !!pr.verified,
+        isPolice: !!pr.isPolice,
+        hp: Math.round(pr.hp ?? 100),
+        armor: Math.round(pr.armor ?? 0),
+        hunger: Math.round(pr.hunger ?? 100),
+        thirst: Math.round(pr.thirst ?? 100),
+        energy: Math.round(pr.energy ?? 100),
+        sleep: Math.round(pr.sleep ?? 100),
+        strength: Number(pr.strength ?? 10),
+        level: Number(pr.level ?? 1),
+        xp: Number(pr.xp ?? 0),
+        power: Number(pr.power ?? 0),
+        money: Math.max(0, Math.round(pr.money ?? 0)),
+        bag: pr.bag || {},
+        vault: pr.vault || { money: 0, items: {} },
+        hasDog: !!pr.hasDog,
+        equippedWeapon: pr.equippedWeapon || null,
+        rodUses: Number(pr.rodUses || 0),
+        ownedCar: pr.ownedCar || null,
+        garagedCar: pr.garagedCar || null,
+        stolenCar: pr.stolenCar || null,
+        ownedTank: pr.ownedTank || null,
+        inTank: !!pr.inTank,
+        dailyObjectives: pr.dailyObjectives || null,
+        x: r1(pr.x ?? -36),
+        z: r1(pr.z ?? 0),
+        rotY: r1(pr.rotY ?? 0),
+        lastSeen: Date.now()
+      };
+      this.db.ref("users/" + item.u + "/profile").update(cleanProfile).catch(() => {});
+    }, 350);
   },
 
   broadcastShot(x, z, rotY, heavy = false) {
