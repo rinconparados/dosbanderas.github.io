@@ -452,6 +452,24 @@ const NetSync = {
     }).catch(() => {});
   },
 
+  pushCowState(cowObj) {
+    if (!this.enabled || !this.db || !cowObj?.id || !cowObj?.mesh) return;
+    const payload = {
+      x: r1(cowObj.mesh.position.x),
+      z: r1(cowObj.mesh.position.z),
+      r: r1(cowObj.mesh.rotation.y || 0),
+      h: Math.round(cowObj.hp ?? 75),
+      d: cowObj.dead ? 1 : 0,
+      tied: cowObj.tied ? 1 : 0,
+      tiedBy: cowObj.tied ? cleanUser(state.player.user) : null,
+      anchored: cowObj.anchored ? 1 : 0,
+      ax: r1(cowObj.anchorX ?? cowObj.homeX ?? 0),
+      az: r1(cowObj.anchorZ ?? cowObj.homeZ ?? 0),
+      ts: Date.now()
+    };
+    this.db.ref("world/entities/cows/" + cowObj.id).update(payload).catch(() => {});
+  },
+
   pushEntities() {
     if (!this.enabled || !this.db || !state.isHost || !window.World3D) return;
     const pack = arr => {
@@ -469,13 +487,16 @@ const NetSync = {
       return out;
     };
     const cowsOut = {};
+    const myUser = cleanUser(state.player.user);
     (World3D.cows || []).forEach(c => {
       if (!c?.id || !c.mesh) return;
       cowsOut[c.id] = {
         x: r1(c.mesh.position.x), z: r1(c.mesh.position.z), r: r1(c.mesh.rotation.y || 0),
         h: Math.round(c.hp ?? 0), d: c.dead ? 1 : 0,
-        tied: c.tied ? 1 : 0, anchored: c.anchored ? 1 : 0,
-        ax: r1(c.anchorX ?? c.homeX ?? 0), az: r1(c.anchorZ ?? c.homeZ ?? 0)
+        tied: c.tied ? 1 : 0, tiedBy: c.tied ? myUser : null,
+        anchored: c.anchored ? 1 : 0,
+        ax: r1(c.anchorX ?? c.homeX ?? 0), az: r1(c.anchorZ ?? c.homeZ ?? 0),
+        ts: Date.now()
       };
     });
     const npcsOut = {};
