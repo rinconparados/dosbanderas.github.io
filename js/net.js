@@ -8,6 +8,9 @@ const NetSync = {
   listenersAttached: false,
   privateChatRef: null,
   activePrivatePeer: null,
+  staleSweepTimer: null,
+  staleMaxAgeMs: 45000,
+  staleSweepIntervalMs: 15000,
   lastEventSpawnAt: 0,
   lastShotSoundAt: 0,
   lastHornSoundAt: 0,
@@ -17,7 +20,13 @@ const NetSync = {
   pendingProfileData: null,
 
   init() {
-    if (this.enabled && this.db) return;
+    const nextUid = state.playerId || this.uid || ("u_" + Math.random().toString(36).slice(2, 9));
+    if (this.enabled && this.db && this.uid === nextUid) {
+      this.startStaleSweep();
+      this.purgeDuplicateOwnNodes().catch(() => {});
+      return;
+    }
+    this.cleanup();
     try {
       if (typeof firebase === "undefined" || !FIREBASE_CONFIG?.databaseURL) {
         this.enabled = false;
@@ -28,12 +37,113 @@ const NetSync = {
       }
       this.db = firebase.database();
       this.enabled = true;
-      this.uid = state.playerId || ("u_" + Math.random().toString(36).slice(2, 9));
+      this.uid = nextUid;
       this.attachListeners();
+      this.startStaleSweep();
+      this.purgeDuplicateOwnNodes().catch(() => {});
     } catch (e) {
       console.warn("Firebase no disponible:", e);
       this.enabled = false;
     }
+  },
+
+  cleanup() {
+    if (this.staleSweepTimer) {
+      clearInterval(this.staleSweepTimer);
+      this.staleSweepTimer = null;
+    }
+    if (this.playersRef) {
+      try { this.playersRef.off(); } catch (_) {}
+      this.playersRef = null;
+    }
+    if (this.privateChatRef) {
+      try { this.privateChatRef.off(); } catch (_) {}
+      this.privateChatRef = null;
+    }
+    this.listenersAttached = false;
+  },
+
+  notifyPlayersChanged() {
+    try {
+      if (window.World3D && typeof World3D.syncPlayerLabels === "function") {
+        World3D.syncPlayerLabels(state.otherPlayers);
+      }
+      window.dispatchEvent(new CustomEvent("dosbanderas:players-changed", {
+        detail: { uid: this.uid, players: state.otherPlayers }
+      }));
+    } catch (_) {}
+  },
+
+  dropRemotePlayerVisual(id) {
+    if (!id) return;
+    delete state.otherPlayers[id];
+    delete state.chatBubbles[id];
+    delete state.otherAttackUntil[id];
+    if (window.World3D) {
+      if (typeof World3D.removeOtherPlayer === "function") World3D.removeOtherPlayer(id);
+      if (typeof World3D.removeOtherLabel === "function") World3D.removeOtherLabel(id);
+    }
+  },
+
+  async purgeDuplicateOwnNodes() {
+    if (!this.enabled || !this.db || !this.uid) return;
+    const myUser = cleanUser(state.player.user);
+    if (!myUser) return;
+    try {
+      const snap = await this.db.ref("world/players").once("value");
+      const map = snap.val() || {};
+      const removals = [];
+      Object.entries(map).forEach(([key, val]) => {
+        if (key === this.uid) return;
+        const entryUser = cleanUser(val?.user || val?.name || "");
+        if (entryUser && entryUser === myUser) {
+          this.dropRemotePlayerVisual(key);
+          removals.push(this.db.ref("world/players/" + key).remove().catch(() => {}));
+        }
+      });
+      if (removals.length) {
+        await Promise.all(removals);
+        this.notifyPlayersChanged();
+      }
+    } catch (_) {}
+  },
+
+  startStaleSweep() {
+    if (this.staleSweepTimer) clearInterval(this.staleSweepTimer);
+    this.staleSweepTimer = setInterval(() => {
+      this.sweepStalePlayers();
+    }, this.staleSweepIntervalMs);
+  },
+
+  sweepStalePlayers() {
+    const now = Date.now();
+    const myUser = cleanUser(state.player.user);
+    let changed = false;
+
+    Object.entries(state.otherPlayers || {}).forEach(([id, p]) => {
+      const entryUser = cleanUser(p?.user || p?.name || "");
+      const ts = Number(p?.ts || 0);
+      const validCoords = Number.isFinite(Number(p?.x)) && Number.isFinite(Number(p?.z));
+      const isSelfDup = id === this.uid || (myUser && entryUser === myUser);
+      const isExpired = !ts || (now - ts > this.staleMaxAgeMs);
+
+      if (isSelfDup || !validCoords || isExpired) {
+        this.dropRemotePlayerVisual(id);
+        changed = true;
+        if (isExpired && this.enabled && this.db && state.isHost) {
+          this.db.ref("world/players/" + id).remove().catch(() => {});
+        }
+      }
+    });
+
+    Object.entries(state.chatBubbles || {}).forEach(([id, b]) => {
+      if (id === this.uid || !b || (now - Number(b.ts || 0) > 9000)) {
+        delete state.chatBubbles[id];
+        changed = true;
+      }
+    });
+
+    if (changed) this.notifyPlayersChanged();
   },
 
   attachListeners() {
@@ -46,10 +156,8 @@ const NetSync = {
     this.playersRef.on("child_removed", snap => {
       const id = snap.key;
       if (!id || id === this.uid) return;
-      delete state.otherPlayers[id];
-      if (window.World3D && typeof World3D.removeOtherPlayer === "function") {
-        World3D.removeOtherPlayer(id);
-      }
+      this.dropRemotePlayerVisual(id);
+      this.notifyPlayersChanged();
     });
 
     this.db.ref("world/state").on("value", snap => {
@@ -223,11 +331,19 @@ const NetSync = {
   handleRemotePlayer(id, data) {
     if (!id || id === this.uid || !data) return;
     const now = Date.now();
-    if (data.ts && now - Number(data.ts) > 45000) {
-      delete state.otherPlayers[id];
-      if (window.World3D && typeof World3D.removeOtherPlayer === "function") {
-        World3D.removeOtherPlayer(id);
+    const myUser = cleanUser(state.player.user);
+    const entryUser = cleanUser(data.user || data.name || "");
+    if (myUser && entryUser === myUser) {
+      this.dropRemotePlayerVisual(id);
+      if (this.enabled && this.db) {
+        this.db.ref("world/players/" + id).remove().catch(() => {});
       }
+      this.notifyPlayersChanged();
+      return;
+    }
+    if (!data.ts || (now - Number(data.ts) > this.staleMaxAgeMs)) {
+      this.dropRemotePlayerVisual(id);
+      this.notifyPlayersChanged();
       return;
     }
     const prev = state.otherPlayers[id] || {};
@@ -237,10 +353,11 @@ const NetSync = {
       user: data.user || prev.user || id,
       x: Number.isFinite(Number(data.x)) ? Number(data.x) : (prev.x ?? -36),
       z: Number.isFinite(Number(data.z)) ? Number(data.z) : (prev.z ?? 0),
-      rotY: Number.isFinite(Number(data.r)) ? Number(data.r) : (prev.rotY ?? 0)
+      rotY: Number.isFinite(Number(data.r)) ? Number(data.r) : (prev.rotY ?? 0),
+      ts: Number(data.ts)
     };
     state.otherPlayers[id] = merged;
-    if (data.chat && data.chat.text && data.chat.ts) {
+    if (data.chat && data.chat.text && data.chat.ts && (now - Number(data.chat.ts) < 8500)) {
       const cur = state.chatBubbles[id];
       if (!cur || data.chat.ts > cur.ts) {
         state.chatBubbles[id] = { text: data.chat.text, ts: data.chat.ts };
@@ -249,6 +366,7 @@ const NetSync = {
     if (state.started && window.World3D && typeof World3D.updateOtherPlayer === "function") {
       World3D.updateOtherPlayer(id, merged);
     }
+    this.notifyPlayersChanged();
   },
 
   async ensureHostClaim() {
@@ -306,9 +424,9 @@ const NetSync = {
       spk: state.radioOn && (p.bag.parlante || 0) > 0 ? 1 : 0,
       rst: state.radioStation || 0,
       rStart: state.radioSyncStart || null,
-      ts: now
+      ts: Date.now()
     };
-    if (bubble && now - bubble.ts < 8500) payload.chat = bubble;
+    if (bubble && (Date.now() - bubble.ts < 8500)) payload.chat = bubble;
 
     const snapKey = `${payload.x}|${payload.z}|${payload.r}|${payload.carId}|${payload.tank}|${payload.wnt}|${payload.hid}|${payload.spk}|${payload.rst}|${bubble?.ts || 0}`;
     const elapsed = Date.now() - this.lastPosPushAt;
