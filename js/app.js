@@ -545,6 +545,15 @@ const Game = {
   lastLightingKey: "",
   houseEntryWarned: {},
 
+  syncCowPlace(cowObj) {
+    if (!cowObj?.id || !cowObj?.mesh || !window.World3D?.places) return;
+    const pl = World3D.places.find(item => item.type === "cow" && item.cowRef === cowObj || item.id === cowObj.id);
+    if (pl) {
+      pl.x = cowObj.mesh.position.x;
+      pl.z = cowObj.mesh.position.z;
+    }
+  },
+
   spawnFloatingText(x, y, z, text, cls = "dmg") {
     state.floatingTexts.push({ x, y, z, text, cls, life: 1.05, maxLife: 1.05 });
   },
@@ -1007,6 +1016,7 @@ const Game = {
       if (c.stakeMesh) c.stakeMesh.visible = false;
       if (state.tiedCow === c) { state.tiedCow = null; p.bag.cuerda = (p.bag.cuerda || 0) + 1; }
       c.tied = false; c.anchored = false;
+      this.syncCowPlace(c);
       p.bag.pescado = (p.bag.pescado || 0) + 2;
     });
     damageEntity(World3D.bulls, "bulls", 1.5, 15, 0, "🐂 Toro cazado (+2 carne).", () => {
@@ -1281,7 +1291,12 @@ const Game = {
       World3D.cows.forEach(c => {
         if (c.dead) {
           if (c.stakeMesh) c.stakeMesh.visible = false;
-          if (now >= c.respawnAt) { c.dead = false; c.hp = 75; c.mesh.visible = true; c.tied = false; c.anchored = false; c.anchorX = c.homeX; c.anchorZ = c.homeZ; }
+          if (now >= c.respawnAt) {
+            c.dead = false; c.hp = 75; c.mesh.visible = true;
+            c.tied = false; c.anchored = false; c.anchorX = c.homeX; c.anchorZ = c.homeZ;
+            c.mesh.position.set(c.homeX, 0, c.homeZ);
+            this.syncCowPlace(c);
+          }
           return;
         }
         if (c.stakeMesh) {
@@ -1314,6 +1329,7 @@ const Game = {
           if (Math.abs(c.mesh.position.x - c.homeX) > 6) c.dir *= -1;
           c.mesh.rotation.y = c.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
         }
+        this.syncCowPlace(c);
       });
 
       World3D.bulls.forEach(b => {
@@ -1343,23 +1359,41 @@ const Game = {
       applyRem(World3D.policeBots, rem.policeBots);
       applyRem(World3D.armyBots, rem.armyBots);
       applyRem(World3D.bulls, rem.bulls);
+      const myUser = cleanUser(p.user);
       if (rem.cows) {
         World3D.cows.forEach(c => {
           const r = rem.cows[c.id]; if (!r) return;
           c.dead = !!r.d; if (typeof r.h === "number") c.hp = r.h;
-          c.tied = !!r.tied; c.anchored = !!r.anchored;
-          if (typeof r.ax === "number") c.anchorX = r.ax;
-          if (typeof r.az === "number") c.anchorZ = r.az;
           c.mesh.visible = !c.dead;
+          const localControlling = state.tiedCow === c || (r.tied && r.tiedBy === myUser);
+          if (!localControlling) {
+            c.tied = !!r.tied;
+            c.anchored = !!r.anchored;
+            if (typeof r.ax === "number") c.anchorX = r.ax;
+            if (typeof r.az === "number") c.anchorZ = r.az;
+          }
           if (c.stakeMesh) {
-            c.stakeMesh.visible = !c.dead && c.anchored;
+            c.stakeMesh.visible = !c.dead && !!c.anchored;
             if (c.anchored) c.stakeMesh.position.set(c.anchorX ?? c.homeX, 0.45, c.anchorZ ?? c.homeZ);
           }
           if (!c.dead && state.tiedCow !== c) {
-            c.mesh.position.x += (r.x - c.mesh.position.x) * Math.min(1, dt * 10);
-            c.mesh.position.z += (r.z - c.mesh.position.z) * Math.min(1, dt * 10);
-            c.mesh.rotation.y = r.r || 0;
+            const distErr = Math.hypot((r.x ?? c.mesh.position.x) - c.mesh.position.x, (r.z ?? c.mesh.position.z) - c.mesh.position.z);
+            if (distErr > 0.08) {
+              const lerpFactor = distErr > 12 ? 1 : Math.min(1, dt * 10);
+              c.mesh.position.x += (r.x - c.mesh.position.x) * lerpFactor;
+              c.mesh.position.z += (r.z - c.mesh.position.z) * lerpFactor;
+            }
+            if (typeof r.r === "number") c.mesh.rotation.y = r.r;
+          } else if (!c.dead && state.tiedCow === c) {
+            const leash = GAME_CONFIG.cowLeashFollowDist || 2.0;
+            const dx = p.x - c.mesh.position.x, dz = p.z - c.mesh.position.z, dist = Math.hypot(dx, dz);
+            if (dist > leash) {
+              const move = Math.min(dist - leash, 8.2 * dt);
+              const nx = c.mesh.position.x + (dx / dist) * move, nz = c.mesh.position.z + (dz / dist) * move;
+              if (World3D.canMoveTo(nx, nz, 0.8)) { c.mesh.position.x = nx; c.mesh.position.z = nz; c.mesh.rotation.y = Math.atan2(dx, dz); }
+            }
           }
+          this.syncCowPlace(c);
         });
       }
       World3D.npcs.forEach(n => {
@@ -1493,7 +1527,10 @@ const Game = {
     }
 
     for (const pl of World3D.places) {
-      if (Math.hypot(pl.x - p.x, pl.z - p.z) <= pl.radius) {
+      const tx = (pl.type === "cow" && pl.cowRef?.mesh) ? pl.cowRef.mesh.position.x : pl.x;
+      const tz = (pl.type === "cow" && pl.cowRef?.mesh) ? pl.cowRef.mesh.position.z : pl.z;
+      if (Math.hypot(tx - p.x, tz - p.z) <= pl.radius) {
+        if (pl.type === "cow" && pl.cowRef?.dead) continue;
         state.nearbyTarget = pl;
         if (pl.type === "hide_spot" && state.hidingSpotsUsedDay[pl.id] === state.dayIndex) txt.textContent = "⚫ Escondite agotado hoy";
         else if (pl.type === "cow" && pl.cowRef) {
@@ -1645,6 +1682,8 @@ const Game = {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c || c.dead || (state.player.bag.cuerda || 0) <= 0 || state.tiedCow) return;
     state.player.bag.cuerda--; c.tied = true; c.anchored = false; state.tiedCow = c;
+    this.syncCowPlace(c);
+    NetSync.pushCowState(c);
     this.saveProfile(); this.closeModal(); showToast("🪢 Llevas la vaca con manila (2 m).");
   },
   anchorCow(cowId) {
@@ -1655,6 +1694,9 @@ const Game = {
     c.mesh.position.set(c.anchorX, 0, c.anchorZ);
     if (c.stakeMesh) { c.stakeMesh.position.set(c.anchorX, 0.45, c.anchorZ); c.stakeMesh.visible = true; }
     state.tiedCow = null;
+    this.syncCowPlace(c);
+    NetSync.pushCowState(c);
+    this.saveProfile();
     this.closeModal(); showToast("📌 Vaca anclada aquí: se moverá 3 m a la redonda.");
   },
   releaseCow(cowId, returnRope = true) {
@@ -1662,16 +1704,23 @@ const Game = {
     if (!c) return;
     if (state.tiedCow === c) state.tiedCow = null;
     c.tied = false; c.anchored = false;
+    c.anchorX = c.mesh.position.x; c.anchorZ = c.mesh.position.z;
+    c.homeX = c.mesh.position.x; c.homeZ = c.mesh.position.z;
     if (c.stakeMesh) c.stakeMesh.visible = false;
     if (returnRope) state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
+    this.syncCowPlace(c);
+    NetSync.pushCowState(c);
     this.saveProfile(); this.closeModal(); showToast(returnRope ? "🪢 Soltaste la vaca y recuperaste la manila." : "Vaca soltada.");
   },
   untieAnchoredCow(cowId) {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c) return;
     c.anchored = false; c.tied = false;
+    c.homeX = c.mesh.position.x; c.homeZ = c.mesh.position.z;
     if (c.stakeMesh) c.stakeMesh.visible = false;
     state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
+    this.syncCowPlace(c);
+    NetSync.pushCowState(c);
     this.saveProfile(); this.closeModal(); showToast("🪢 Desataste la vaca y recuperaste la manila.");
   },
   milkCow(cowId) {
@@ -2081,6 +2130,12 @@ const Game = {
     if (state.inVehicle) this.exitVehicle(true);
     state.player.inTank = false;
     state.player.armor = 0;
+    if (state.tiedCow) {
+      const c = state.tiedCow;
+      state.tiedCow = null; c.tied = false;
+      state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
+      NetSync.pushCowState(c);
+    }
     const lost = Math.round(state.player.money * 0.12);
     state.player.money = Math.max(0, state.player.money - lost);
     document.getElementById("death-title").textContent = cause === "jail" ? "🚔 ARRESTADO" : "💀 FUERA DE COMBATE";
