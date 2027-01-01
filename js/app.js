@@ -1,5 +1,5 @@
 /* APLICACIÓN PRINCIPAL: AUTH, MANDO UNIFICADO RELATIVO A CÁMARA, POLICÍA POR FRONTERA, SOLDADOS 450 HP, GUERRA, TELÉFONO, BOLSA Y GPS */
-alert("Dos Banderas - app.js v1")
+alert("Dos Banderas - app.js v3")
 const AuthUI = {
   mode: "login", gender: "hombre", faction: "pueblo", submitting: false,
   switchTab(m) {
@@ -1108,6 +1108,14 @@ const Game = {
     state.nearbyTarget = null;
     if (state.inVehicle) { btn.classList.add("hidden"); return; }
 
+    // Si llevas una vaca con manila, siempre puedes soltarla o anclarla donde estés
+    if (state.tiedCow && !state.tiedCow.dead) {
+      state.nearbyTarget = { type: "cow", cowRef: state.tiedCow, id: state.tiedCow.id };
+      txt.textContent = "🪢 Soltar / Anclar vaca (3 m)";
+      btn.classList.remove("hidden");
+      return;
+    }
+
     if (state.worldEvent && !state.worldEvent.claimed && World3D.eventCrateMesh &&
       Math.hypot((state.worldEvent.x ?? 0) - p.x, (state.worldEvent.z ?? 0) - p.z) <= 6.5) {
       state.nearbyTarget = { type: "event_crate" };
@@ -1130,9 +1138,9 @@ const Game = {
         if (pl.type === "hide_spot" && state.hidingSpotsUsedDay[pl.id] === state.dayIndex) txt.textContent = "⚫ Escondite agotado hoy";
         else if (pl.type === "cow" && pl.cowRef) {
           const c = pl.cowRef;
-          if (state.tiedCow === c) txt.textContent = "🪢 Soltar vaca / Atar al piso";
+          if (state.tiedCow === c) txt.textContent = "🪢 Soltar / Anclar vaca (3 m)";
           else if (c.anchored) txt.textContent = "🐄 Ordeñar / Desatar vaca";
-          else if ((p.bag.cuerda || 0) > 0) txt.textContent = "🐄 Ordeñar / Llevar con cuerda";
+          else if ((p.bag.cuerda || 0) > 0) txt.textContent = "🐄 Ordeñar / Llevar con manila";
           else txt.textContent = `${pl.emoji} Ordeñar vaca`;
         } else txt.textContent = `${pl.emoji} ${pl.label}`;
         btn.classList.remove("hidden"); return;
@@ -1222,9 +1230,9 @@ const Game = {
     }
     if (t.type === "cow") {
       const c = t.cowRef;
-      if (state.tiedCow === c) return this.openModal(`Vaca ${c.id}`, `<div class="modal-list"><button onclick="Game.anchorCow('${c.id}')">📌 Atar al piso (radio 3 m · cuerda 2 m)</button><button onclick="Game.releaseCow('${c.id}', true)">🪢 Soltar y recuperar cuerda</button><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button></div>`);
-      if (c.anchored) return this.openModal(`Vaca atada ${c.id}`, `<div class="modal-list"><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button><button onclick="Game.untieAnchoredCow('${c.id}')">🪢 Desatar y recuperar cuerda</button></div>`);
-      if ((p.bag.cuerda || 0) > 0 && !state.tiedCow) return this.openModal(`Vaca ${c.id}`, `<div class="modal-list"><button onclick="Game.leadCow('${c.id}')">🪢 Llevar con cuerda (2 m)</button><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button></div>`);
+      if (state.tiedCow === c) return this.openModal(`Vaca ${c.id}`, `<div class="modal-list"><button onclick="Game.releaseCow('${c.id}', true)">🪢 Soltar vaca y recuperar manila</button><button onclick="Game.anchorCow('${c.id}')">📌 Anclar aquí (se mueve 3 m a la redonda)</button><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button></div>`);
+      if (c.anchored) return this.openModal(`Vaca atada ${c.id}`, `<div class="modal-list"><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button><button onclick="Game.untieAnchoredCow('${c.id}')">🪢 Desatar y recuperar manila</button></div>`);
+      if ((p.bag.cuerda || 0) > 0 && !state.tiedCow) return this.openModal(`Vaca ${c.id}`, `<div class="modal-list"><button onclick="Game.leadCow('${c.id}')">🪢 Llevar con manila (2 m)</button><button onclick="Game.milkCow('${c.id}')">🥛 Ordeñar vaca</button></div>`);
       return this.milkCow(c.id);
     }
     if (t.type === "dog") {
@@ -1259,22 +1267,33 @@ const Game = {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c || c.dead || (state.player.bag.cuerda || 0) <= 0 || state.tiedCow) return;
     state.player.bag.cuerda--; c.tied = true; c.anchored = false; state.tiedCow = c;
-    this.saveProfile(); this.closeModal(); showToast("🪢 Llevas la vaca con cuerda (2 m).");
+    this.saveProfile(); this.closeModal(); showToast("🪢 Llevas la vaca con manila (2 m).");
   },
   anchorCow(cowId) {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c || state.tiedCow !== c) return;
-    c.tied = false; c.anchored = true; c.anchorX = c.mesh.position.x; c.anchorZ = c.mesh.position.z;
-    if (c.stakeMesh) c.stakeMesh.position.set(c.anchorX, 0.45, c.anchorZ);
-    state.tiedCow = null; this.closeModal(); showToast("📌 Vaca atada al piso: caminará en un radio de 3 m.");
+    c.tied = false; c.anchored = true;
+    // Se ancla exactamente en el punto donde está el jugador
+    c.anchorX = state.player.x;
+    c.anchorZ = state.player.z;
+    c.mesh.position.set(c.anchorX, 0, c.anchorZ);
+    if (c.stakeMesh) {
+      c.stakeMesh.position.set(c.anchorX, 0.45, c.anchorZ);
+      c.stakeMesh.visible = true;
+    }
+    state.tiedCow = null;
+    this.closeModal();
+    showToast("📌 Vaca anclada aquí: se moverá 3 m a la redonda.");
   },
   releaseCow(cowId, returnRope = true) {
     const c = World3D.cows.find(item => item.id === cowId);
     if (!c) return;
     if (state.tiedCow === c) state.tiedCow = null;
     c.tied = false;
+    c.anchored = false;
+    if (c.stakeMesh) c.stakeMesh.visible = false;
     if (returnRope) state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
-    this.saveProfile(); this.closeModal(); showToast(returnRope ? "🪢 Soltaste la vaca y recuperaste la cuerda." : "Vaca soltada.");
+    this.saveProfile(); this.closeModal(); showToast(returnRope ? "🪢 Soltaste la vaca y recuperaste la manila." : "Vaca soltada.");
   },
   untieAnchoredCow(cowId) {
     const c = World3D.cows.find(item => item.id === cowId);
@@ -1282,7 +1301,7 @@ const Game = {
     c.anchored = false; c.tied = false;
     if (c.stakeMesh) c.stakeMesh.visible = false;
     state.player.bag.cuerda = (state.player.bag.cuerda || 0) + 1;
-    this.saveProfile(); this.closeModal(); showToast("🪢 Desataste la vaca y recuperaste la cuerda.");
+    this.saveProfile(); this.closeModal(); showToast("🪢 Desataste la vaca y recuperaste la manila.");
   },
   milkCow(cowId) {
     const c = World3D.cows.find(item => item.id === cowId);
@@ -1627,27 +1646,125 @@ const Game = {
     this.updateWarBoard();
   },
 
+  // Minimapa giratorio mejorado con GPS guiado e iconos muy pequeños
   drawMinimap() {
     const canvas = document.getElementById("minimap-canvas"); if (!canvas) return;
-    const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height, p = state.player, scale = w / (GAME_CONFIG.worldHalf * 2);
-    const toX = x => (x + GAME_CONFIG.worldHalf) * scale, toY = z => (z + GAME_CONFIG.worldHalf) * scale;
+    const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height, p = state.player;
+    const cx = w / 2, cy = h / 2, radius = w / 2;
+    const zoom = 1.15; // px por metro en el minimapa
+
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#3f6212"; ctx.fillRect(0, 0, w / 2, h);
-    ctx.fillStyle = "#475569"; ctx.fillRect(w / 2, 0, w / 2, h);
-    ctx.fillStyle = "#0284c7"; ctx.fillRect(toX(-12), 0, 24 * scale, h);
-    ctx.fillStyle = "#cbd5e1"; ctx.fillRect(toX(-14), toY(-8.5), 28 * scale, 17 * scale);
-    World3D.hidingSpots.forEach(s => { if (state.hidingSpotsUsedDay[s.id] !== state.dayIndex) { ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(toX(s.x), toY(s.z), 3, 0, Math.PI * 2); ctx.fill(); } });
-    if (state.gpsTarget) {
-      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(toX(p.x), toY(p.z)); ctx.lineTo(toX(state.gpsTarget.x), toY(state.gpsTarget.z)); ctx.stroke();
-      ctx.fillStyle = "#38bdf8"; ctx.beginPath(); ctx.arc(toX(state.gpsTarget.x), toY(state.gpsTarget.z), 4, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Fondo base
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(0, 0, w, h);
+
+    // Rotar el mundo alrededor del jugador según hacia dónde vaya
+    ctx.translate(cx, cy);
+    ctx.rotate(p.rotY || 0);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-p.x, -p.z);
+
+    // Terrenos Pueblo (oeste) y Orden (este)
+    const H = GAME_CONFIG.worldHalf;
+    ctx.fillStyle = "#365314"; ctx.fillRect(-H, -H, H - 12, H * 2);
+    ctx.fillStyle = "#334155"; ctx.fillRect(12, -H, H - 12, H * 2);
+
+    // Río y puente
+    ctx.fillStyle = "#0284c7"; ctx.fillRect(-12, -H, 24, H * 2);
+    ctx.fillStyle = "#94a3b8"; ctx.fillRect(-14, -8.5, 28, 17);
+
+    // Calles principales
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(-157, -7.5, 314, 15);
+    [-138, -92, -46, 46, 92, 138].forEach(z => {
+      ctx.fillRect(-156, z - 5, 134, 10);
+      ctx.fillRect(22, z - 5, 134, 10);
+    });
+    [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => {
+      ctx.fillRect(x - 4.5, -143, 9, 286);
+    });
+
+    // Edificios e iconos muy pequeños
+    if (window.World3D?.mapBuildings) {
+      World3D.mapBuildings.forEach(b => {
+        ctx.fillStyle = b.type === "governor" ? "#eab308" : b.type === "police_station" ? "#2563eb" : b.type === "hospital" ? "#f8fafc" : b.type === "park" ? "#16a34a" : "#64748b";
+        ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
+      });
     }
+
+    // Escondites (puntos negros muy pequeños)
+    if (window.World3D?.hidingSpots) {
+      World3D.hidingSpots.forEach(s => {
+        if (state.hidingSpotsUsedDay[s.id] !== state.dayIndex) {
+          ctx.fillStyle = "#000000";
+          ctx.beginPath(); ctx.arc(s.x, s.z, 2.0, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    }
+
+    // Vacas atadas/ancladas (punto blanco diminuto)
+    if (window.World3D?.cows) {
+      World3D.cows.forEach(c => {
+        if (!c.dead && (c.anchored || state.tiedCow === c)) {
+          ctx.fillStyle = c.anchored ? "#fde047" : "#f97316";
+          ctx.beginPath(); ctx.arc(c.mesh.position.x, c.mesh.position.z, 1.4, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    }
+
+    // Ruta GPS guiada en el minimapa
+    if (state.gpsTarget) {
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.z);
+      ctx.lineTo(state.gpsTarget.x, state.gpsTarget.z);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(state.gpsTarget.x, state.gpsTarget.z, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Otros jugadores (puntos diminutos)
     Object.values(state.otherPlayers).forEach(op => {
       if (serverNow() < (op.hid || 0)) return;
       ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
-      ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(op.x, op.z, 1.8, 0, Math.PI * 2); ctx.fill();
     });
-    ctx.save(); ctx.translate(toX(p.x), toY(p.z)); ctx.rotate(-p.rotY);
-    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(4.5, 5); ctx.lineTo(-4.5, 5); ctx.closePath(); ctx.fill(); ctx.restore();
+
+    ctx.restore();
+
+    // Indicador de borde para destino GPS si queda fuera del radio visible
+    if (state.gpsTarget) {
+      const dx = state.gpsTarget.x - p.x;
+      const dz = state.gpsTarget.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist * zoom > radius - 8) {
+        const ang = Math.atan2(dz, dx) + (p.rotY || 0);
+        const mx = cx + Math.cos(ang) * (radius - 7);
+        const my = cy + Math.sin(ang) * (radius - 7);
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Flecha del jugador fija mirando hacia arriba (el mapa gira a tu alrededor)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(0, -5);
+    ctx.lineTo(3.5, 4);
+    ctx.lineTo(-3.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   },
 
   updateLabels() {
@@ -1769,6 +1886,101 @@ const PhoneUI = {
     document.querySelectorAll(".phone-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === this.tab));
   },
   switchTab(tab) { this.tab = tab; this.syncTabButtons(); this.render(); },
+  drawBigMap() {
+    const canvas = document.getElementById("gps-big-map");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    const H = GAME_CONFIG.worldHalf;
+    const scale = w / (H * 2);
+    const toX = x => (x + H) * scale;
+    const toY = z => (z + H) * scale;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#365314"; ctx.fillRect(0, 0, w / 2, h);
+    ctx.fillStyle = "#334155"; ctx.fillRect(w / 2, 0, w / 2, h);
+    ctx.fillStyle = "#0284c7"; ctx.fillRect(toX(-12), 0, 24 * scale, h);
+    ctx.fillStyle = "#94a3b8"; ctx.fillRect(toX(-14), toY(-8.5), 28 * scale, 17 * scale);
+
+    // Calles
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(toX(-157), toY(-7.5), 314 * scale, 15 * scale);
+    [-138, -92, -46, 46, 92, 138].forEach(z => {
+      ctx.fillRect(toX(-156), toY(z - 5), 134 * scale, 10 * scale);
+      ctx.fillRect(toX(22), toY(z - 5), 134 * scale, 10 * scale);
+    });
+    [-152, -110, -68, -26, 26, 68, 110, 152].forEach(x => {
+      ctx.fillRect(toX(x - 4.5), toY(-143), 9 * scale, 286 * scale);
+    });
+
+    // Edificios diminutos
+    if (window.World3D?.mapBuildings) {
+      World3D.mapBuildings.forEach(b => {
+        ctx.fillStyle = b.type === "governor" ? "#eab308" : b.type === "police_station" ? "#2563eb" : b.type === "hospital" ? "#f8fafc" : b.type === "park" ? "#16a34a" : "#64748b";
+        ctx.fillRect(toX(b.x - b.w / 2), toY(b.z - b.d / 2), Math.max(2, b.w * scale), Math.max(2, b.d * scale));
+      });
+    }
+
+    // Escondites (puntos negros muy pequeños)
+    if (window.World3D?.hidingSpots) {
+      World3D.hidingSpots.forEach(s => {
+        if (state.hidingSpotsUsedDay[s.id] !== state.dayIndex) {
+          ctx.fillStyle = "#000000";
+          ctx.beginPath(); ctx.arc(toX(s.x), toY(s.z), 2.0, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+    }
+
+    // Lugares clave (iconos muy pequeños: 2px)
+    const keySpots = [
+      ["#facc15", -47, -77.5], ["#f97316", -36, -77.5], ["#3b82f6", 47, -77.5],
+      ["#ef4444", -100, -123.5], ["#22c55e", -168, 118], ["#22c55e", 168, 118]
+    ];
+    keySpots.forEach(([col, x, z]) => {
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(toX(x), toY(z), 2.2, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Ruta GPS
+    const p = state.player;
+    if (state.gpsTarget) {
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(toX(p.x), toY(p.z));
+      ctx.lineTo(toX(state.gpsTarget.x), toY(state.gpsTarget.z));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(toX(state.gpsTarget.x), toY(state.gpsTarget.z), 3.0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Otros jugadores (puntos muy pequeños)
+    Object.values(state.otherPlayers).forEach(op => {
+      if (serverNow() < (op.hid || 0)) return;
+      ctx.fillStyle = op.faction === "orden" ? "#60a5fa" : "#facc15";
+      ctx.beginPath(); ctx.arc(toX(op.x), toY(op.z), 2.0, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Jugador local (punto blanco pequeño)
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(toX(p.x), toY(p.z), 2.8, 0, Math.PI * 2); ctx.fill();
+  },
+  handleMapClick(e) {
+    const canvas = document.getElementById("gps-big-map");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) / rect.width;
+    const rz = (e.clientY - rect.top) / rect.height;
+    const H = GAME_CONFIG.worldHalf;
+    const x = Math.round(rx * H * 2 - H);
+    const z = Math.round(rz * H * 2 - H);
+    state.gpsTarget = { label: `Punto (${x}, ${z})`, x, z };
+    Game.updateHUD();
+    this.drawBigMap();
+    showToast(`🧭 GPS fijado en (${x}, ${z}).`);
+  },
   render() {
     const el = document.getElementById("phone-content"), p = state.player;
     if (this.tab === "social") {
@@ -1779,7 +1991,8 @@ const PhoneUI = {
         ["Ferretería Pueblo", -36, -77.5], ["Supermercado Orden", 47, -77.5], ["Mercado Clandestino", -100, -123.5],
         ["Cultivos Pueblo", -168, 118], ["Cultivos Orden", 168, 118]
       ];
-      el.innerHTML = `<div class="modal-list"><button onclick="state.gpsTarget=null;Game.updateHUD();PhoneUI.render();">❌ Limpiar GPS</button>${destinations.map(([label, x, z]) => `<button onclick="state.gpsTarget={label:'${label}',x:${x},z:${z}};Game.updateHUD();PhoneUI.render();">📍 ${label} (${Math.round(Math.hypot(x - p.x, z - p.z))} m)</button>`).join("")}</div>`;
+      el.innerHTML = `<canvas id="gps-big-map" class="gps-map-canvas" width="300" height="300" onclick="PhoneUI.handleMapClick(event)"></canvas><div class="modal-list"><button onclick="state.gpsTarget=null;Game.updateHUD();PhoneUI.render();">❌ Limpiar GPS</button>${destinations.map(([label, x, z]) => `<button onclick="state.gpsTarget={label:'${label}',x:${x},z:${z}};Game.updateHUD();PhoneUI.render();">📍 ${label} (${Math.round(Math.hypot(x - p.x, z - p.z))} m)</button>`).join("")}</div>`;
+      this.drawBigMap();
     } else if (this.tab === "objectives") {
       const list = SHORT_MISSIONS.map(m => `<button onclick="state.activeMission={...${JSON.stringify(m)}};state.gpsTarget={label:m.label,x:m.destX,z:m.destZ,isMission:true};showToast('🎯 Misión activada');PhoneUI.close();">${m.emoji} ${m.label} (+${fmtCOP(m.rewardMoney)})</button>`).join("");
       el.innerHTML = `<div class="modal-list">${list}</div>`;
