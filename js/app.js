@@ -299,6 +299,84 @@ const TAXI_DESTINATIONS = [
   { label: "Cultivos Orden", x: 168, z: 118 }
 ];
 
+const TAXI_RULE_CONFIG = {
+  minDist: 45,
+  maxDist: 175,
+  laneOffset: 4.8,
+  baseFare: 6000,
+  ratePerMeter: 180,
+  minFare: 5000,
+  fareStep: 1000,
+  streetsX: [-152, -110, -68, -26, 26, 68, 110, 152],
+  streetsZ: [-138, -92, -46, 46, 92, 138]
+};
+
+function snapToCurb(x, z, laneOffset = TAXI_RULE_CONFIG.laneOffset) {
+  const { streetsX, streetsZ } = TAXI_RULE_CONFIG;
+  const sxList = Array.isArray(window.World3D?.streetsX) && window.World3D.streetsX.length ? window.World3D.streetsX : streetsX;
+  const szList = Array.isArray(window.World3D?.streetsZ) && window.World3D.streetsZ.length ? window.World3D.streetsZ : streetsZ;
+  const nearX = sxList.reduce((a, b) => Math.abs(b - x) < Math.abs(a - x) ? b : a);
+  const nearZ = szList.reduce((a, b) => Math.abs(b - z) < Math.abs(a - z) ? b : a);
+  const dx = Math.abs(nearX - x);
+  const dz = Math.abs(nearZ - z);
+
+  // Evita caer dentro del canal del río (-18..18)
+  const clampRiver = v => (Math.abs(v) < 22 ? (v < 0 ? -24 : 24) : v);
+  const clampWorld = v => Math.max(-156, Math.min(156, v));
+
+  if (dx <= dz) {
+    const side = x >= nearX ? 1 : -1;
+    const cx = clampWorld(clampRiver(nearX + side * laneOffset));
+    const cz = clampWorld(z);
+    return { x: cx, z: cz, label: `Calle Z ${nearZ}` };
+  }
+  const side = z >= nearZ ? 1 : -1;
+  const cx = clampWorld(clampRiver(x));
+  const cz = clampWorld(nearZ + side * laneOffset);
+  return { x: cx, z: cz, label: `Carrera X ${nearX}` };
+}
+
+function pickTaxiRouteByRule(originX, originZ, sameCityOnly = true) {
+  const { minDist, maxDist, baseFare, ratePerMeter, minFare, fareStep, streetsX, streetsZ } = TAXI_RULE_CONFIG;
+  const sxList = Array.isArray(window.World3D?.streetsX) && window.World3D.streetsX.length ? window.World3D.streetsX : streetsX;
+  const szList = Array.isArray(window.World3D?.streetsZ) && window.World3D.streetsZ.length ? window.World3D.streetsZ : streetsZ;
+  const candidates = [];
+
+  for (const sx of sxList) {
+    if (sameCityOnly && ((originX < 0 && sx > -22) || (originX > 0 && sx < 22))) continue;
+    for (const sz of szList) {
+      const pt = snapToCurb(sx, sz);
+      if (window.World3D?.canMoveTo && !World3D.canMoveTo(pt.x, pt.z, 1.4)) continue;
+      const d = Math.hypot(pt.x - originX, pt.z - originZ);
+      if (d >= minDist && d <= maxDist) candidates.push({ ...pt, dist: d });
+    }
+  }
+
+  let chosen;
+  if (candidates.length) {
+    chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  } else {
+    const fallbackDirX = originX < 0 ? 75 : -75;
+    const fallbackDirZ = originZ < 0 ? 65 : -65;
+    const fallbackPt = snapToCurb(originX + fallbackDirX, originZ + fallbackDirZ);
+    const d = Math.max(minDist, Math.min(maxDist, Math.hypot(fallbackPt.x - originX, fallbackPt.z - originZ)));
+    chosen = { ...fallbackPt, dist: d };
+  }
+
+  const distM = Math.round(chosen.dist);
+  const mult = typeof getPayMultiplier === "function" ? getPayMultiplier() : 1;
+  const rawFare = (baseFare + distM * ratePerMeter) * mult;
+  const fare = Math.max(minFare, Math.round(rawFare / fareStep) * fareStep);
+
+  return {
+    x: chosen.x,
+    z: chosen.z,
+    distM,
+    fare,
+    label: `${chosen.label} (${distM} m)`
+  };
+}
+
 const TaxiSystem = {
   ensurePopulation() {
     if (!window.World3D) return;
@@ -362,15 +440,16 @@ const TaxiSystem = {
           if (c.taxiState === "picking_wait") {
             const npc = World3D.npcs.find(n => n.id === c.passengerNpcId);
             if (npc) { npc.inTaxi = true; npc.taxiId = c.id; npc.mesh.visible = false; }
-            const dest = TAXI_DESTINATIONS[Math.floor(Math.random() * TAXI_DESTINATIONS.length)];
+            const dest = pickTaxiRouteByRule(cx, cz, true);
             c.taxiTarget = { x: dest.x, z: dest.z };
             c.taxiState = "dropping";
           } else {
             const npc = World3D.npcs.find(n => n.id === c.passengerNpcId);
             if (npc && !npc.dead) {
+              const curbDrop = snapToCurb(cx + (city === "orden" ? -3.2 : 3.2), cz + 2.5);
               npc.inTaxi = false; npc.taxiId = null; npc.mesh.visible = true;
-              npc.mesh.position.set(cx + (city === "orden" ? -3.2 : 3.2), 0, cz + 2.5);
-              npc.baseX = npc.mesh.position.x; npc.baseZ = npc.mesh.position.z;
+              npc.mesh.position.set(curbDrop.x, 0, curbDrop.z);
+              npc.baseX = curbDrop.x; npc.baseZ = curbDrop.z;
             }
             c.passengerNpcId = null;
             c.taxiTarget = null;
@@ -384,8 +463,9 @@ const TaxiSystem = {
       if (c.taxiState === "patrol" && Math.random() < dt * 0.14) {
         const candidate = World3D.npcs.find(n => !n.dead && !n.inTaxi && !n.reservedByPlayer && n.faction === city && Math.hypot(n.mesh.position.x - cx, n.mesh.position.z - cz) < 75);
         if (candidate) {
+          const curbPick = snapToCurb(candidate.mesh.position.x, candidate.mesh.position.z);
           c.passengerNpcId = candidate.id;
-          c.taxiTarget = { x: candidate.mesh.position.x, z: candidate.mesh.position.z };
+          c.taxiTarget = { x: curbPick.x, z: curbPick.z };
           c.taxiState = "picking";
         }
       }
@@ -456,19 +536,20 @@ const TaxiSystem = {
     const passenger = pool.sort((a, b) => Math.hypot(a.mesh.position.x - p.x, a.mesh.position.z - p.z) - Math.hypot(b.mesh.position.x - p.x, b.mesh.position.z - p.z))[0];
     if (!passenger) return showToast("No hay pasajeros disponibles cerca ahora.");
     passenger.reservedByPlayer = true;
-    const dest = TAXI_DESTINATIONS[Math.floor(Math.random() * TAXI_DESTINATIONS.length)];
-    const pickup = { x: passenger.mesh.position.x, z: passenger.mesh.position.z, label: "Pasajero (Recogida)" };
+    const pickupCurb = snapToCurb(passenger.mesh.position.x, passenger.mesh.position.z);
+    const dest = pickTaxiRouteByRule(pickupCurb.x, pickupCurb.z, true);
+    const pickup = { x: pickupCurb.x, z: pickupCurb.z, label: "Pasajero (Orilla)" };
     const dropoff = { x: dest.x, z: dest.z, label: `Destino: ${dest.label}` };
-    const distM = Math.max(25, Math.round(Math.hypot(dropoff.x - pickup.x, dropoff.z - pickup.z)));
-    const fare = Math.round((12000 + distM * 160) * getPayMultiplier());
+    const distM = dest.distM;
+    const fare = dest.fare;
 
     state.taxiJob = {
       active: true, phase: "to_pickup", carId: car?.id || null,
-      passengerId: passenger.id, pickup, dropoff, fare, dwellTimer: 0
+      passengerId: passenger.id, pickup, dropoff, distM, fare, dwellTimer: 0
     };
     state.gpsTarget = { label: pickup.label, x: pickup.x, z: pickup.z, isTaxi: true, color: "#22c55e" };
     World3D.setTaxiMarker?.(pickup.x, pickup.z, "pickup");
-    showToast(`🚕 Servicio de taxi activo. Ve al círculo verde a recoger al pasajero (${fmtCOP(fare)}).`);
+    showToast(`🚕 Servicio de taxi activo (${distM} m). Ve al círculo verde a recoger al pasajero (${fmtCOP(fare)}).`);
     Game.updateHUD();
   },
 
@@ -483,7 +564,7 @@ const TaxiSystem = {
     const target = job.phase === "to_pickup" ? job.pickup : job.dropoff;
     const dist = Math.hypot(p.x - target.x, p.z - target.z);
 
-    if (dist <= 6.8) {
+    if (dist <= 7.8) {
       job.dwellTimer = (job.dwellTimer || 0) + dt;
       if (job.dwellTimer >= 1.1) {
         job.dwellTimer = 0;
@@ -494,14 +575,15 @@ const TaxiSystem = {
           state.gpsTarget = { label: job.dropoff.label, x: job.dropoff.x, z: job.dropoff.z, isTaxi: true, color: "#22c55e" };
           World3D.setTaxiMarker?.(job.dropoff.x, job.dropoff.z, "dropoff");
           SoundFX.coin?.(0.7);
-          showToast("🙋 Pasajero a bordo. Llévalo al círculo verde de destino.");
+          showToast(`🙋 Pasajero a bordo. Llévalo a la orilla de destino (${job.distM} m).`);
           Game.updateHUD();
         } else {
           const npc = (World3D.npcs || []).find(n => n.id === job.passengerId);
           if (npc && !npc.dead) {
+            const curbDrop = snapToCurb(p.x + 3.0, p.z + 2.2);
             npc.inTaxi = false; npc.reservedByPlayer = false; npc.mesh.visible = true;
-            npc.mesh.position.set(p.x + 3.0, 0, p.z + 2.2);
-            npc.baseX = npc.mesh.position.x; npc.baseZ = npc.mesh.position.z;
+            npc.mesh.position.set(curbDrop.x, 0, curbDrop.z);
+            npc.baseX = curbDrop.x; npc.baseZ = curbDrop.z;
           }
           const reward = job.fare;
           p.money += reward; state.sessionEarned += reward;
@@ -644,7 +726,7 @@ const Game = {
       const dx = e.clientX - joy.originX, dy = e.clientY - joy.originY, maxR = 42, dist = Math.hypot(dx, dy);
       const c = dist > maxR ? maxR / dist : 1;
       joy.x = (dx * c) / maxR; joy.y = (dy * c) / maxR;
-      stick.style.transform = `translate(${joy.x * maxR}px, ${joy.y * maxR}px)`;
+      stick.style.transform = `translate(${joy.x * maxR}px,${joy.y * maxR}px)`;
     });
     const endJoy = e => {
       if (e.pointerId !== joy.pointerId) return;
@@ -1761,11 +1843,11 @@ const Game = {
   },
   openWorkshopModal() {
     const v = GAME_CONFIG.economy.vehicles;
-    this.openModal("Taller", `<div class="modal-list"><button onclick="Game.buyCar()">🚗 Comprar Carro (${fmtCOP(v.carPrice)})</button><button onclick="Game.paintCar()">🎨 Pintar / Neón ($35.000)</button><button onclick="Game.sellCar()">💵 Vender Carro (${fmtCOP(v.carSellRefund)})</button><small>Saldo: ${fmtCOP(state.player.money)}</small></div>`);
+    this.openModal("Taller", `<div class="modal-list"><button onclick="Game.buyCar()">🚗 Comprar Carro (${fmtCOP(v.carPrice)})</button><button onclick="Game.paintCar()">🎨 Pintar / Neón ($35.000)</button><button onclick="Game.sellCar()">💵 Vender Carro (${fmtCOP(v.carSellRefund)})</button><small>Saldo:${fmtCOP(state.player.money)}</small></div>`);
   },
   openGovernorModal() {
     const p = state.player, t = GAME_CONFIG.economy.vehicles, f = p.faction;
-    this.openModal("Gobernación", `<div class="modal-list"><small>Fondos ${f.toUpperCase()}: <strong>${fmtCOP(state.govFunds[f] || 0)}</strong></small><button onclick="Game.donateGov(25000)">🏛️ Donar $25.000 a ${f.toUpperCase()} (+5 XP c/2m)</button><button onclick="Game.buyTank()">🛡️ Comprar Tanque (Nv.${t.tankMinLevel}+ · ${fmtCOP(t.tankPrice)})</button><button onclick="Game.requestGovHouseRepair()">🚒 Reparar Casa Incendiada (${fmtCOP(GAME_CONFIG.economy.houses.govRepairCost)})</button><button onclick="Game.claimVerification()">✓ Solicitar Verificación (Nv.10+)</button></div>`);
+    this.openModal("Gobernación", `<div class="modal-list"><small>Fondos ${f.toUpperCase()}: <strong>${fmtCOP(state.govFunds[f] || 0)}</strong></small><button onclick="Game.donateGov(25000)">🏛️ Donar $25.000 a${f.toUpperCase()} (+5 XP c/2m)</button><button onclick="Game.buyTank()">🛡️ Comprar Tanque (Nv.${t.tankMinLevel}+ ·${fmtCOP(t.tankPrice)})</button><button onclick="Game.requestGovHouseRepair()">🚒 Reparar Casa Incendiada (${fmtCOP(GAME_CONFIG.economy.houses.govRepairCost)})</button><button onclick="Game.claimVerification()">✓ Solicitar Verificación (Nv.10+)</button></div>`);
   },
   claimVerification() {
     if (state.player.level < 10) return showToast("Requiere Nivel 10 o superior.");
@@ -2441,8 +2523,9 @@ const PhoneUI = {
     const rx = (e.clientX - rect.left) / rect.width, rz = (e.clientY - rect.top) / rect.height;
     const H = GAME_CONFIG.worldHalf;
     const x = Math.round(rx * H * 2 - H), z = Math.round(rz * H * 2 - H);
-    state.gpsTarget = { label: `Punto (${x}, ${z})`, x, z };
-    Game.updateHUD(); this.drawBigMap(); showToast(`🧭 GPS fijado en (${x}, ${z}).`);
+    const curb = snapToCurb(x, z);
+    state.gpsTarget = { label: `Orilla (${curb.x},${curb.z})`, x: curb.x, z: curb.z };
+    Game.updateHUD(); this.drawBigMap(); showToast(`🧭 GPS fijado en la orilla (${curb.x},${curb.z}).`);
   },
   render() {
     const el = document.getElementById("phone-content"), p = state.player;
